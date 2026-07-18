@@ -9,11 +9,12 @@ const PORT = process.env.PORT || 3000;
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
 const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN || '*';
 
-// 透過 cloudflared/ngrok 這類本機隧道對外時，request 會多一段「隧道 -> localhost」
-// 的 hop，隧道會附上 X-Forwarded-For。Express 預設不信任這個表頭，
-// express-rate-limit 偵測到就直接丟例外讓整個請求 502。因為這一段 hop
-// 一定是從本機 loopback 連過來，信任它是安全的。
-app.set('trust proxy', 'loopback');
+// 部署在 Render/Railway 這類 PaaS，或透過 cloudflared/ngrok 本機隧道對外時，
+// request 都會多一段「平台反向代理 -> 這支 app」的 hop，對方會附上
+// X-Forwarded-For。Express 預設不信任這個表頭，express-rate-limit 偵測到
+// 就直接丟例外讓整個請求 502。這裡設成信任「最前面那一層」代理——
+// 這些平台的架構都是 app 外面正好只有一層反向代理，是安全且通用的設定。
+app.set('trust proxy', 1);
 
 if (!GEMINI_API_KEY) {
     console.error('缺少 GEMINI_API_KEY，請在 .env 中設定後再啟動伺服器。');
