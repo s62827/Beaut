@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>AI Beauty Try-On Plugin</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body class="text-[#5d5d5d]">
+
+<div id="flash-overlay"></div>
+
+<div class="max-w-md mx-auto min-h-screen flex flex-col bg-white shadow-xl relative">
+
+    <div id="start-screen" class="absolute inset-0 flex flex-col items-center justify-center p-8 text-center transition-opacity duration-700">
+        <h2 class="text-[#1a1a1a] text-xl font-bold mb-20 tracking-wider uppercase">AI Beauty Try-On Plugin</h2>
+        <div class="bg-stone-50 p-6 rounded-[2rem] text-left mb-10 border border-stone-100 shadow-sm">
+            <p class="text-sm font-bold mb-4 text-stone-800">為了確保「自然服貼」效果，請注意：</p>
+            <div class="space-y-3 text-xs text-stone-500">
+                <p>1. 💡 正確燈光：請面向光源，確保光線充足。</p>
+                <p>2. ❗ 避免濃妝：建議素顏或淡妝使用，以確保最佳體驗。</p>
+            </div>
+        </div>
+        <button id="init-btn" class="btn-primary text-white px-10 py-4 rounded-full text-lg font-bold shadow-lg mb-6">開啟鏡頭並開始試妝</button>
+        <p class="text-gray-400 text-sm">* 點擊即表示允許瀏覽器存取攝影機</p>
+    </div>
+
+    <header class="p-5 text-center bg-[#fff]">
+        <h1 class="text-sm font-bold tracking-[0.2em] uppercase text-[#333]">AI Beauty Try-On Plugin</h1>
+        <div class="h-px w-8 bg-[#1a1a1a] mx-auto mt-2 opacity-30"></div>
+        <p class="text-[9px] text-[#1a1a1a] mt-2 tracking-[0.2em] uppercase font-bold italic">Smart Analysis System</p>
+    </header>
+
+    <main id="app-content" class="flex-grow px-6 opacity-0 transition-opacity duration-1000 overflow-y-auto pb-10">
+        <div class="vto-container mt-4 relative border border-gray-100">
+            <div id="loading-overlay" class="absolute inset-0 z-50 bg-white/90 flex flex-col items-center justify-center">
+                <div class="w-8 h-8 border-2 border-gray-200 border-t-[#1a1a1a] rounded-full animate-spin"></div>
+                <p class="text-[10px] mt-4 tracking-widest text-[#1a1a1a] font-bold uppercase">AI Scanning...</p>
+            </div>
+            <div id="scan-bar" class="scan-line z-20"></div>
+            <video id="video-element" playsinline muted autoplay></video>
+            <canvas id="output-canvas"></canvas>
+            <div class="absolute top-4 right-4 z-30">
+                <button id="ai-analyze-btn" class="bg-white/90 backdrop-blur-md px-4 py-3 rounded-full shadow-lg border border-gray-200 flex items-center justify-center group active:scale-90 transition">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-[#1a1a1a] group-hover:rotate-12 transition flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" />
+                    </svg>
+                    <span class="whitespace-nowrap text-[10px] font-bold ml-2 text-[#1a1a1a]">AI 智慧分析推薦</span>
+                </button>
+            </div>
+            <div class="absolute bottom-6 left-6 right-6 flex justify-between items-center z-10">
+                <button id="compare-btn" class="w-10 h-10 bg-white/80 backdrop-blur-md rounded-full flex items-center justify-center text-[#333] text-[9px] shadow-sm border border-white active:scale-95 transition">對比</button>
+                <button id="guide-toggle" class="w-10 h-10 bg-white/80 backdrop-blur-md rounded-full flex items-center justify-center text-[#333] text-[9px] shadow-sm border border-white active:scale-95 transition">比例</button>
+            </div>
+        </div>
+
+        <div id="ai-result-panel" class="hidden mt-6 p-4 bg-gray-50/50 rounded-2xl border border-gray-200">
+            <div class="flex items-start mb-2">
+                <div class="p-2 bg-white rounded-lg mr-3 shadow-sm">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-[#1a1a1a]" viewBox="0 0 20 20" fill="currentColor">
+                        <path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clip-rule="evenodd" />
+                    </svg>
+                </div>
+                <div class="flex-grow">
+                    <h4 class="text-xs font-bold text-gray-800">AI 智能分析報告</h4>
+                    <p id="ai-analysis-text" class="text-[10px] text-gray-500 mt-1 leading-relaxed">正在解析...</p>
+                </div>
+            </div>
+        </div>
+
+        <div class="mt-6">
+            <div class="flex space-x-5 mb-5 text-gray-400 text-[10px] tracking-widest overflow-x-auto no-scrollbar border-b border-gray-100">
+                <button onclick="changeUIMode('lip')" id="tab-lip" class="pb-2 active-tab whitespace-nowrap uppercase">唇妝</button>
+                <button onclick="changeUIMode('eye')" id="tab-eye" class="pb-2 whitespace-nowrap uppercase">眼妝</button>
+                <button onclick="changeUIMode('base')" id="tab-base" class="pb-2 whitespace-nowrap uppercase">底妝</button>
+            </div>
+            <div class="min-h-[140px]">
+                <div id="lip-panel" class="block">
+                    <div class="swatch-scroll-wrap">
+                        <div class="flex space-x-4 overflow-x-auto pb-4 no-scrollbar" id="lip-selector" style="flex-wrap:nowrap; min-width:0;"></div>
+                    </div>
+                </div>
+                <div id="eye-panel" class="hidden">
+                    <div class="swatch-scroll-wrap">
+                        <div class="flex space-x-4 overflow-x-auto pb-4 no-scrollbar" id="eye-selector" style="flex-wrap:nowrap; min-width:0;"></div>
+                    </div>
+                </div>
+                <div id="base-panel" class="hidden">
+                    <div class="swatch-scroll-wrap">
+                        <div class="flex space-x-4 overflow-x-auto pb-4 no-scrollbar" id="base-selector" style="flex-wrap:nowrap; min-width:0;"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <footer class="p-6 pt-2 bg-white border-t border-gray-50">
+        <button id="cart-btn" class="w-full bg-[#1a1a1a] text-white py-4 rounded-xl font-bold text-[11px] tracking-[0.3em] uppercase shadow-lg shadow-gray-200">加入購物清單</button>
+    </footer>
+</div>
+
+<div id="cart-screen" class="hidden max-w-md mx-auto min-h-screen flex flex-col bg-white shadow-xl">
+    <header class="p-5 bg-white border-b border-gray-100 flex items-center relative">
+        <button id="cart-back-btn" class="flex items-center gap-1 text-xs font-bold tracking-wider text-[#1a1a1a] active:scale-95 transition">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/></svg>
+            返回
+        </button>
+        <div class="flex-grow text-center">
+            <h1 class="text-sm font-bold tracking-[0.2em] uppercase text-[#333]">購物清單</h1>
+            <p class="text-[9px] text-[#1a1a1a] mt-1 tracking-[0.2em] uppercase font-bold italic">My Selection</p>
+        </div>
+        <div class="w-12"></div>
+    </header>
+    <main class="flex-grow overflow-y-auto px-6 py-6">
+        <div id="cart-empty" class="flex flex-col items-center justify-center h-60 text-center">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-12 w-12 text-gray-200 mb-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z"/></svg>
+            <p class="text-xs text-gray-400 tracking-wider">尚未選擇任何產品</p>
+            <p class="text-[10px] text-gray-300 mt-1">請回到試妝頁面選擇妝容</p>
+        </div>
+        <div id="cart-items" class="space-y-3"></div>
+        <div id="cart-summary" class="hidden mt-6 p-4 bg-gray-50 rounded-2xl border border-gray-100">
+            <h3 class="text-[10px] font-bold tracking-widest uppercase text-gray-400 mb-3">訂單摘要</h3>
+            <div class="space-y-2">
+                <div class="flex justify-between text-xs text-gray-600"><span>商品小計</span><span id="subtotal-price">NT$ 0</span></div>
+                <div class="flex justify-between text-xs text-gray-600"><span>運費</span><span class="text-green-600 font-bold">免費</span></div>
+                <div class="h-px bg-gray-200 my-2"></div>
+                <div class="flex justify-between text-sm font-bold text-[#1a1a1a]"><span>總計</span><span id="total-price">NT$ 0</span></div>
+            </div>
+        </div>
+    </main>
+    <footer class="p-6 pt-2 bg-white border-t border-gray-50 space-y-2">
+        <button class="w-full bg-[#1a1a1a] text-white py-4 rounded-xl font-bold text-[11px] tracking-[0.3em] uppercase shadow-lg shadow-gray-200">立即結帳</button>
+        <button id="cart-back-btn2" class="w-full border border-gray-200 text-[#1a1a1a] py-3 rounded-xl font-bold text-[11px] tracking-[0.3em] uppercase active:scale-95 transition">繼續選購</button>
+    </footer>
+</div>
+
+<script src="script.js"></script>
+<script src="cart.js"></script>
+</body>
+</html>

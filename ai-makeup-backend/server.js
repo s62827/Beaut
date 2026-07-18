@@ -1,0 +1,110 @@
+require('dotenv').config();
+const express = require('express');
+const cors = require('cors');
+const path = require('path');
+const rateLimit = require('express-rate-limit');
+
+const app = express();
+const PORT = process.env.PORT || 3000;
+const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
+const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN || '*';
+
+// 透過 cloudflared/ngrok 這類本機隧道對外時，request 會多一段「隧道 -> localhost」
+// 的 hop，隧道會附上 X-Forwarded-For。Express 預設不信任這個表頭，
+// express-rate-limit 偵測到就直接丟例外讓整個請求 502。因為這一段 hop
+// 一定是從本機 loopback 連過來，信任它是安全的。
+app.set('trust proxy', 'loopback');
+
+if (!GEMINI_API_KEY) {
+    console.error('缺少 GEMINI_API_KEY，請在 .env 中設定後再啟動伺服器。');
+    process.exit(1);
+}
+
+app.use(express.json({ limit: '200kb' }));
+app.use(cors({ origin: ALLOWED_ORIGIN }));
+
+// 同源提供前端頁面，讓手機打開同一個網址就能用鏡頭 + 呼叫 API，不用另外處理 CORS
+const FRONTEND_DIR = path.join(__dirname, '..', 'ai-makeup-frontend');
+app.use(express.static(FRONTEND_DIR));
+app.get('/', (req, res) => {
+    res.sendFile(path.join(FRONTEND_DIR, 'index.html'));
+});
+
+const analyzeLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    max: 20,
+    standardHeaders: true,
+    legacyHeaders: false
+});
+
+function extractJson(text) {
+    try {
+        return JSON.parse(text);
+    } catch (e) {
+        const match = text.match(/\{[\s\S]*\}/);
+        if (match) {
+            try { return JSON.parse(match[0]); } catch (e2) { return null; }
+        }
+        return null;
+    }
+}
+
+app.post('/api/analyze', analyzeLimiter, async (req, res) => {
+    const { skinToneHex, matchedBaseName, undertone, faceShape, lipList, eyeList } = req.body || {};
+
+    if (!skinToneHex || !faceShape || !Array.isArray(lipList) || !Array.isArray(eyeList)) {
+        return res.status(400).json({ error: 'Missing required fields' });
+    }
+
+    const prompt =
+        'You are a professional makeup advisor. A user\'s face has already been analyzed locally with the following measured data (trust it, do not re-derive it): ' +
+        'skin tone hex ' + skinToneHex + ' (closest matched foundation shade: ' + matchedBaseName + '), ' +
+        'undertone: ' + undertone + ', face shape: ' + faceShape + '. ' +
+        'Pick exactly ONE lip color id from this list: ' + JSON.stringify(lipList) + '. ' +
+        'Pick exactly ONE eye color id from this list: ' + JSON.stringify(eyeList) + '. ' +
+        'Return ONLY JSON with keys: recommended_lip_id, recommended_eye_id, advice ' +
+        '(a short, friendly zh-TW sentence, under 80 characters, explaining why these suit the user). No markdown, no extra text.';
+
+    try {
+        const response = await fetch(
+            'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=' + GEMINI_API_KEY,
+            {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    contents: [{ parts: [{ text: prompt }] }],
+                    generationConfig: {
+                        // 溫度調低：同樣的膚色/臉型輸入應該得到接近一致的選色結果，
+                        // 只保留一點點變化讓建議文字不會每次一字不差
+                        temperature: 0.15,
+                        maxOutputTokens: 500,
+                        // 這是簡單的結構化輸出任務，不需要延伸思考；
+                        // 關掉思考可避免 token 額度被思考過程吃光導致回應被截斷
+                        thinkingConfig: { thinkingBudget: 0 }
+                    }
+                })
+            }
+        );
+
+        if (!response.ok) {
+            return res.status(502).json({ error: 'Upstream Gemini API error', status: response.status });
+        }
+
+        const data = await response.json();
+        const text = data.candidates && data.candidates[0] && data.candidates[0].content &&
+            data.candidates[0].content.parts && data.candidates[0].content.parts[0] &&
+            data.candidates[0].content.parts[0].text;
+        const parsed = text ? extractJson(text) : null;
+
+        if (!parsed) {
+            return res.status(502).json({ error: 'Failed to parse Gemini response' });
+        }
+
+        res.json(parsed);
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: 'Server error' });
+    }
+});
+
+app.listen(PORT, () => console.log('AI makeup backend running on port ' + PORT));
