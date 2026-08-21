@@ -313,11 +313,20 @@ function faceWidthPx(lm, W) { return dist(lm[234], lm[454]) * W; }
 // spread = 帶子落在輪廓的哪一側（見上方 fillSoft 說明）
 var FEATHER = {
     base:     { width: 0.090, spread: 0.15 }, // 粉底：帶子偏內側，不溢到頭髮／背景
-    eye:      { width: 0.042, spread: 0.62 }, // 眼影：往外暈開，接近真實暈染手法
+    // 眼影：spread 從 0.62 收到 0.30（往內縮，而不是往外暈）。眼皮多邊形
+    // 最下緣就是睫毛線，緊貼著眼球；spread>0.5 時色塊會沿整條邊界往外長，
+    // 睫毛線那一側長出去就直接疊到眼白/虹膜上。改成 <0.5 讓色塊只會往
+    // 多邊形內側收，不管臉怎麼動，幾何上都不可能碰到眼球。
+    eye:      { width: 0.034, spread: 0.30 },
     lip:      { width: 0.020, spread: 0.30 }, // 唇：窄而利落，色大致止於唇線
-    eyeMask:  { width: 0.028, spread: 0.80 }, // 以下三個是要從粉底挖掉的區域，
+    eyeMask:  { width: 0.028, spread: 0.80 }, // 以下兩個是要從粉底挖掉的區域，
     browMask: { width: 0.026, spread: 1.00 }, // 一律往外蓋，確保完整遮住
-    lipMask:  { width: 0.020, spread: 0.90 }
+    // 底妝排除唇部用的範圍。原本 spread=0.90 比唇色自己的 FEATHER.lip
+    // （spread=0.30，往內縮）大出一大截，兩者之間空出一圈底妝跟唇色都沒
+    // 蓋到的原始膚色，看起來像嘴唇周圍有一圈不自然的膚色邊界。收到 0.55，
+    // 只比唇色本身的範圍略寬一點點（留一點餘裕防 landmark 抖動），縫隙就
+    // 幾乎不會被看到。
+    lipMask:  { width: 0.020, spread: 0.55 }
 };
 
 // 用上眼瞼的點往上位移，圍出一塊眼皮範圍（不含眼球開口）
@@ -612,6 +621,7 @@ function smoothLandmarks(rawLm) {
 }
 
 function onResults(results) {
+    frameSeq++; // drawEye/drawLips 高光立方圖的快取鍵，同一幀內共用一次運算
     if (loadingOverlay.style.opacity !== '0') {
         loadingOverlay.style.opacity = '0';
         setTimeout(function(){ loadingOverlay.style.display = 'none'; }, 500);
@@ -648,16 +658,19 @@ function onResults(results) {
         if (showMakeup) {
             var lm = lastLandmarks;
             // 妝容跟鏡頭影像共用同一個鏡像矩陣，疊回主畫布前才切回鏡像座標系。
-            // 三個部位在同一次逐像素合成裡一起處理（共用一次影像讀回與一次
-            // 膚色/唇色判別），不再各自疊圖層
+            // 底妝走逐像素合成（皮膚跟其他部位色差夠大，判斷得準）；眼影/唇色
+            // 改回幾何遮罩＋canvas 混合模式（見 drawEye/drawLips 的說明），
+            // 順序維持 底妝 -> 眼影 -> 唇色，後畫的疊在先畫的上面
             canvasCtx.save();
             canvasCtx.translate(W, 0);
             canvasCtx.scale(-1, 1);
-            var t0 = performance.now();
-            compositeMakeup(lm, W, H, activeBaseColor, activeEyeColor, activeLipColor);
-            if (activeBaseColor || activeEyeColor || activeLipColor) {
+            if (activeBaseColor) {
+                var t0 = performance.now();
+                compositeMakeup(lm, W, H, activeBaseColor);
                 noteCompositeCost(performance.now() - t0);
             }
+            if (activeEyeColor) drawEye(lm, W, H, activeEyeColor);
+            if (activeLipColor) drawLips(lm, W, H, activeLipColor);
             if (showGuides) drawProportionGuides(lm, W, H);
             canvasCtx.restore();
         }
@@ -748,13 +761,11 @@ function makeupParamsOf(item, finish, exposure) {
 
 // ---------- 幾何權重圖 ----------
 //
-// 三個部位的幾何權重打包進同一張圖的 R/G/B 三個通道，逐像素階段只要一次
-// getImageData 就能同時拿到三份權重。分開讀要三次 GPU->CPU 同步，那是這條
-// 路線最貴的一步。底圖先填不透明黑，通道值就等於 255 x 羽化後的 alpha，
-// 也不會被 premultiplied alpha 的往返損失精度。
+// 只有底妝走逐像素這條路（眼影/唇色見下面的 drawEye/drawLips）。權重圖
+// 只需要一個通道，仍用 RGB 畫布儲存（R 通道當權重，G/B 保持 0），沿用
+// 既有的 getReadbackCanvas 機制。底圖先填不透明黑，通道值就等於
+// 255 x 羽化後的 alpha，也不會被 premultiplied alpha 的往返損失精度。
 var W_BASE = { r: 255, g: 0, b: 0 };
-var W_EYE  = { r: 0, g: 255, b: 0 };
-var W_LIP  = { r: 0, g: 0, b: 255 };
 
 // 會被 getImageData 讀回的畫布要標 willReadFrequently，瀏覽器才會把它留在
 // CPU 記憶體。同一張 canvas 第二次 getContext 拿到的是同一個 context、選項
@@ -781,13 +792,13 @@ function toLocalPts(pts, b, W, H) {
     });
 }
 
-// 舊版這裡的離屏畫布固定用整個畫面尺寸（W,H）：底妝、雙眼遮罩、雙眉遮罩、
-// 唇遮罩、雙眼影、雙唇共 10 個部位，每一幀都要在整張畫布上 clearRect + 模糊，
-// 不管臉在畫面裡實際佔多大——臉通常只佔 3-4 成，等於白白多算六成像素；
-// ctx.filter 不支援、退回 Kawase 模糊的裝置上更嚴重（每部位 12 次全畫布
-// drawImage，10 個部位就是 120 次）。這是先前手機變卡的主因之一，改成只在
-// faceBounds() 算出的包圍盒內操作。
-function buildWeightMap(lm, W, H, b, fw, baseItem, eyeItem, lipItem) {
+// 底妝走這條逐像素路徑：皮膚跟頭髮/眉毛/眼睛/嘴唇的顏色差異夠大，逐像素
+// 判斷得很準，值得為此多付一點運算成本。眼影/唇色改回幾何遮罩＋canvas
+// 混合模式（見下面的 drawEye/drawLips）——原因見那邊的說明。
+//
+// 這裡的離屏畫布只在 faceBounds() 算出的包圍盒內操作，不是整張畫面，
+// 避免每一幀都在跟臉部大小無關的空白區域上白工。
+function buildWeightMap(lm, W, H, b, fw, baseItem) {
     var packed = getReadbackCanvas('weight-map', b.w, b.h);
     var pctx = packed.getContext('2d');
     resetCtx(pctx);
@@ -829,40 +840,6 @@ function buildWeightMap(lm, W, H, b, fw, baseItem, eyeItem, lipItem) {
         pctx.drawImage(faceLayer, 0, 0);
     }
 
-    if (eyeItem) {
-        [LEFT_UPPER_LID, RIGHT_UPPER_LID].forEach(function(lid, idx) {
-            var region = buildEyelidPolygon(lm, lid);
-            var layer = getScratchCanvas('eye-layer-' + idx, b.w, b.h);
-            var lctx = layer.getContext('2d');
-            resetCtx(lctx);
-            lctx.clearRect(0, 0, b.w, b.h);
-            fillSoft(lctx, toLocalPts(region.all, b, W, H), b.w, b.h, W_EYE, fw * FEATHER.eye.width, FEATHER.eye.spread);
-
-            // 縱向漸層：濃度從睫毛根部往上遞減到透明。羽化只處理「邊緣」，
-            // 中心到邊緣之間仍是均勻濃度，大範圍時看起來像一整塊平塗；
-            // 這一層才是真實眼影暈染的手法
-            var grad = lctx.createLinearGradient(0, region.lashY * H - b.y, 0, region.topY * H - b.y);
-            grad.addColorStop(0, 'rgba(0,0,0,1)');
-            grad.addColorStop(1, 'rgba(0,0,0,0)');
-            lctx.save();
-            lctx.globalCompositeOperation = 'destination-in';
-            lctx.fillStyle = grad;
-            lctx.fillRect(0, 0, b.w, b.h);
-            lctx.restore();
-
-            pctx.globalCompositeOperation = 'lighter';
-            pctx.drawImage(layer, 0, 0);
-        });
-    }
-
-    if (lipItem) {
-        pctx.globalCompositeOperation = 'lighter';
-        [UPPER_LIP, LOWER_LIP].forEach(function(part) {
-            fillSoft(pctx, toLocalPts(part.map(function(i){ return lm[i]; }), b, W, H), b.w, b.h, W_LIP,
-                     fw * FEATHER.lip.width, FEATHER.lip.spread);
-        });
-    }
-
     pctx.globalCompositeOperation = 'source-over';
     return packed;
 }
@@ -896,14 +873,11 @@ function faceBounds(lm, W, H, fw) {
     return { x: x0, y: y0, w: Math.max(1, qw), h: Math.max(1, qh) };
 }
 
-// ---------- 影像證據：膚色 / 唇色參考 ----------
+// ---------- 影像證據：底妝的膚色參考 ----------
 //
 // 用固定的膚色範圍在不同人種、不同光線下都會失準，所以每幀從影像本身取參考值。
 // 這些像素在 bbox 裡已經讀回來了，不用另外再 getImageData。
 var SKIN_REF_POINTS = [151, 50, 280];              // 眉心上方、左右臉頰
-// 唇色參考取「外輪廓點與對應內輪廓點的中點」，落在唇紅正中央，
-// 不會取到唇線外的皮膚，嘴巴微張時也不會取到牙齒/口腔
-var LIP_REF_PAIRS = [[0, 13], [37, 82], [267, 312], [17, 14], [84, 87], [314, 317]];
 
 // 取樣點會有一部分不可靠：額頭那一點遇到瀏海就取到頭髮，唇心那幾點在嘴巴
 // 微張時可能取到牙齒或口腔。直接全部平均的話，一個壞掉的取樣點就會把整個
@@ -956,35 +930,24 @@ function sampleRef(data, bx, by, bw, bh, W, H, points) {
 var SKIN_CHROMA_TOL = 38;
 // 比參考膚色暗到這個比例以下的一律不算皮膚（頭髮、眉毛、瞳孔、鼻孔、眼線）
 var SKIN_DARK_CUT = 0.55, SKIN_DARK_FULL = 0.82;
-// 唇色參考與膚色參考的色度差小於這個值時，判別器等於在讀雜訊
-//（很裸的唇色），這時就完全信任幾何多邊形
-var LIP_REF_MIN_SEPARATION = 7;
-// 即使判別為皮膚，唇彩仍保留這個底量——避免唇色很淡的人幾乎上不了色
-var LIP_FLOOR = 0.35;
-// 眼影在睫毛/眼線那種深色像素上保留的底量
-var EYE_FLOOR = 0.25;
 
 // ---------- kernel ----------
 //
-// 每個部位的合成（全程線性光）：
+// 只處理底妝（眼影/唇色改回幾何遮罩＋canvas 混合模式，見 drawEye/drawLips）。
+// 合成公式（全程線性光）：
 //   Lf   = Ls + (L妝 - Ls) * luma·w          目標亮度
 //   out  = mix(原像素縮放到 Lf, 妝容色縮放到 Lf, coverage·w)
 // 前半決定「顯色度」，後半決定「彩度覆蓋」，而 (1-luma) 就是保留下來的
 // 原始皮膚光影細節——調 luma 不會把臉壓成一片死板色塊。
-function compositePixels(src, wmap, n, skinRef, lipRef, mkBase, mkEye, mkLip) {
-    var lipSeparation = lipRef
-        ? Math.sqrt((lipRef.cb - skinRef.cb) * (lipRef.cb - skinRef.cb) +
-                    (lipRef.cr - skinRef.cr) * (lipRef.cr - skinRef.cr))
-        : 0;
-    var useLipClassifier = lipSeparation >= LIP_REF_MIN_SEPARATION;
+function compositePixels(src, wmap, n, skinRef, mkBase) {
     var invSkinTol = 1 / SKIN_CHROMA_TOL;
     var invDarkRamp = 1 / (SKIN_DARK_FULL - SKIN_DARK_CUT);
     var refY = Math.max(1, skinRef.y);
 
     for (var i = 0; i < n; i++) {
         var o = i << 2;
-        var wB = wmap[o], wE = wmap[o + 1], wL = wmap[o + 2];
-        if ((wB | wE | wL) === 0) continue;
+        var wB = wmap[o];
+        if (wB === 0) continue;
 
         var sr = src[o], sg = src[o + 1], sb = src[o + 2];
         var lr = SRGB_TO_LINEAR[sr], lg = SRGB_TO_LINEAR[sg], lb = SRGB_TO_LINEAR[sb];
@@ -1002,75 +965,15 @@ function compositePixels(src, wmap, n, skinRef, lipRef, mkBase, mkEye, mkLip) {
         if (yr < SKIN_DARK_CUT) skin = 0;
         else if (yr < SKIN_DARK_FULL) skin *= (yr - SKIN_DARK_CUT) * invDarkRamp;
 
-        // 唇色 likelihood：跟膚色/唇色兩個參考做二類判別（離哪個近就像哪個）
-        var lipness = 1;
-        if (useLipClassifier) {
-            var dSkin = Math.sqrt(dcb * dcb + dcr * dcr);
-            var dlb = cb - lipRef.cb, dlr = cr - lipRef.cr;
-            var dLip = Math.sqrt(dlb * dlb + dlr * dlr);
-            lipness = dSkin / (dSkin + dLip + 1e-6);
-            // 拉開對比，讓邊界俐落一點（smoothstep）
-            lipness = lipness * lipness * (3 - 2 * lipness);
-        }
-
-        var changed = false;
-
-        // --- 底妝 ---
-        if (wB !== 0) {
-            var w = (wB * 0.00392156862745098) * skin * (1 - 0.9 * lipness);
-            if (w > 0.002) {
-                var Lf = Ls + (mkBase.L - Ls) * mkBase.luma * w;
-                var kS = Ls > 1e-4 ? Lf / Ls : 0;
-                var kM = Lf / mkBase.L;
-                var c = mkBase.coverage * w;
-                lr += (mkBase.r * kM - lr * kS) * c + lr * (kS - 1);
-                lg += (mkBase.g * kM - lg * kS) * c + lg * (kS - 1);
-                lb += (mkBase.b * kM - lb * kS) * c + lb * (kS - 1);
-                changed = true;
-            }
-        }
-
-        // --- 眼影 ---
-        if (wE !== 0) {
-            var we = (wE * 0.00392156862745098) * (EYE_FLOOR + (1 - EYE_FLOOR) * skin);
-            if (we > 0.002) {
-                var Lfe = Ls + (mkEye.L - Ls) * mkEye.luma * we;
-                var kSe = Ls > 1e-4 ? Lfe / Ls : 0;
-                var kMe = Lfe / mkEye.L;
-                var ce = mkEye.coverage * we;
-                lr += (mkEye.r * kMe - lr * kSe) * ce + lr * (kSe - 1);
-                lg += (mkEye.g * kMe - lg * kSe) * ce + lg * (kSe - 1);
-                lb += (mkEye.b * kMe - lb * kSe) * ce + lb * (kSe - 1);
-                if (mkEye.gloss > 0) {
-                    var se = Ls * Ls * Ls * mkEye.gloss * we;
-                    lr += (1 - lr) * se; lg += (1 - lg) * se; lb += (1 - lb) * se;
-                }
-                changed = true;
-            }
-        }
-
-        // --- 唇 ---
-        if (wL !== 0) {
-            var wl = (wL * 0.00392156862745098) * (LIP_FLOOR + (1 - LIP_FLOOR) * lipness);
-            if (wl > 0.002) {
-                var Lfl = Ls + (mkLip.L - Ls) * mkLip.luma * wl;
-                var kSl = Ls > 1e-4 ? Lfl / Ls : 0;
-                var kMl = Lfl / mkLip.L;
-                var cl = mkLip.coverage * wl;
-                lr += (mkLip.r * kMl - lr * kSl) * cl + lr * (kSl - 1);
-                lg += (mkLip.g * kMl - lg * kSl) * cl + lg * (kSl - 1);
-                lb += (mkLip.b * kMl - lb * kSl) * cl + lb * (kSl - 1);
-                // 質感高光：原始亮度的三次方，中間調被壓掉、只留接近白的鏡面
-                // 反光，位置自然跟著真實光源走，不用假造一個橢圓高光
-                if (mkLip.gloss > 0) {
-                    var sl = Ls * Ls * Ls * mkLip.gloss * wl;
-                    lr += (1 - lr) * sl; lg += (1 - lg) * sl; lb += (1 - lb) * sl;
-                }
-                changed = true;
-            }
-        }
-
-        if (changed) {
+        var w = (wB * 0.00392156862745098) * skin;
+        if (w > 0.002) {
+            var Lf = Ls + (mkBase.L - Ls) * mkBase.luma * w;
+            var kS = Ls > 1e-4 ? Lf / Ls : 0;
+            var kM = Lf / mkBase.L;
+            var c = mkBase.coverage * w;
+            lr += (mkBase.r * kM - lr * kS) * c + lr * (kS - 1);
+            lg += (mkBase.g * kM - lg * kS) * c + lg * (kS - 1);
+            lb += (mkBase.b * kM - lb * kS) * c + lb * (kS - 1);
             src[o] = linearToSrgb(lr);
             src[o + 1] = linearToSrgb(lg);
             src[o + 2] = linearToSrgb(lb);
@@ -1078,8 +981,9 @@ function compositePixels(src, wmap, n, skinRef, lipRef, mkBase, mkEye, mkLip) {
     }
 }
 
-function compositeMakeup(lm, W, H, baseItem, eyeItem, lipItem) {
-    if (!baseItem && !eyeItem && !lipItem) return;
+// 只處理底妝。眼影/唇色改回幾何遮罩＋canvas 混合模式，見下面的 drawEye/drawLips。
+function compositeMakeup(lm, W, H, baseItem) {
+    if (!baseItem) return;
     if (!videoElement.videoWidth) return;
 
     var fw = faceWidthPx(lm, W);
@@ -1093,7 +997,7 @@ function compositeMakeup(lm, W, H, baseItem, eyeItem, lipItem) {
     resetCtx(sctx);
     sctx.drawImage(videoElement, 0, 0, W, H);
 
-    var packed = buildWeightMap(lm, W, H, b, fw, baseItem, eyeItem, lipItem);
+    var packed = buildWeightMap(lm, W, H, b, fw, baseItem);
 
     var srcData = sctx.getImageData(b.x, b.y, b.w, b.h);
     var wData = packed.getContext('2d').getImageData(0, 0, b.w, b.h);
@@ -1101,33 +1005,149 @@ function compositeMakeup(lm, W, H, baseItem, eyeItem, lipItem) {
     var skinRef = sampleRef(srcData.data, b.x, b.y, b.w, b.h, W, H,
                             SKIN_REF_POINTS.map(function(i){ return lm[i]; }));
     if (!skinRef) return;
-    var lipRef = lipItem || baseItem
-        ? sampleRef(srcData.data, b.x, b.y, b.w, b.h, W, H,
-                    LIP_REF_PAIRS.map(function(pair) {
-                        var a = lm[pair[0]], c = lm[pair[1]];
-                        return { x: (a.x + c.x) / 2, y: (a.y + c.y) / 2 };
-                    }))
-        : null;
 
     var exposure = exposureFrom(skinRef.y);
-    var blank = { r: 0, g: 0, b: 0, L: 1, coverage: 0, luma: 0, gloss: 0 };
     compositePixels(
-        srcData.data, wData.data, b.w * b.h, skinRef, lipRef,
-        baseItem ? makeupParamsOf(baseItem, baseFinishOf(baseItem.subtitle), exposure) : blank,
-        eyeItem ? makeupParamsOf(eyeItem, eyeFinishOf(eyeItem.subtitle), exposure) : blank,
-        lipItem ? makeupParamsOf(lipItem, lipFinishOf(lipItem.subtitle), exposure) : blank
+        srcData.data, wData.data, b.w * b.h, skinRef,
+        makeupParamsOf(baseItem, baseFinishOf(baseItem.subtitle), exposure)
     );
 
     // 合成結果貼回主畫布。putImageData 不吃 transform，所以先放進離屏畫布，
-    // 再用 drawImage 走 onResults 那層鏡像矩陣疊上去。這張畫布原本固定用整個
-    // 畫面尺寸，理由是 bbox 每幀抖動的話用 bbox 尺寸開圖等於每幀重建畫布——
-    // 但 faceBounds() 現在已經把寬高量化到網格，同一個網格內的抖動不會觸發
-    // 重建，所以可以放心縮小到 bbox 尺寸，不用再犧牲成整張畫面。
+    // 再用 drawImage 走 onResults 那層鏡像矩陣疊上去。這張畫布跟 bbox 同尺寸
+    // （bbox 已經量化到網格，臉部平滑移動時大多數幀不會觸發重新配置）。
     var outCanvas = getScratchCanvas('composited', b.w, b.h);
     var octx = outCanvas.getContext('2d');
     resetCtx(octx);
     octx.putImageData(srcData, 0, 0);
     canvasCtx.drawImage(outCanvas, 0, 0, b.w, b.h, b.x, b.y, b.w, b.h);
+}
+
+// ---------- 眼影 / 唇色：幾何遮罩 + canvas 混合模式 ----------
+//
+// 底妝留在上面的逐像素合成路徑，因為皮膚跟頭髮/眉毛/眼睛/嘴唇的顏色差異
+// 夠大，逐像素判斷得很準。但眼影和唇色不適合走同一條路：
+//   - 唇色越裸（越接近膚色）判別器就越容易誤判，「有上色的皮膚」跟「本來
+//     就很淡的嘴唇」在色度平面上幾乎疊在一起，結果是唇線外溢色、裸色系
+//     幾乎看不出嘴唇。
+//   - 眼影範圍本身沒辦法用「這是不是皮膚」簡單二分——眼球不是皮膚，但也
+//     不該被歸類成「可以塗眼影」，逐像素判別在這裡沒有天然的判斷依據。
+// 這兩個部位改回純幾何：範圍完全由 landmark 決定，不看像素顏色，用 canvas
+// 內建的 'color'（取妝容色相/彩度）+ 'luminosity'（取妝容明度）混合模式
+// 直接畫到主畫布上。
+
+function applyMakeupLayer(layer, coverage, luma) {
+    canvasCtx.save();
+    canvasCtx.globalCompositeOperation = 'color';
+    canvasCtx.globalAlpha = coverage;
+    canvasCtx.drawImage(layer, 0, 0);
+    if (luma > 0) {
+        canvasCtx.globalCompositeOperation = 'luminosity';
+        canvasCtx.globalAlpha = luma;
+        canvasCtx.drawImage(layer, 0, 0);
+    }
+    canvasCtx.restore();
+}
+
+// 質感高光的來源：把目前影格自乘三次（x³），中間調被壓掉、只留接近白的
+// 鏡面反光，位置自然跟著真實光源走，不用假造一個橢圓高光。同一幀內眼影
+// 跟唇色可能都要用，用 frameSeq 快取避免算兩次。
+var frameSeq = 0;
+var specCubeFrameSeq = -1;
+function getSpecularCube(W, H) {
+    if (!videoElement.videoWidth) return null;
+    var cube = getScratchCanvas('spec-cube', W, H);
+    if (specCubeFrameSeq === frameSeq) return cube;
+
+    var src = getScratchCanvas('spec-src', W, H);
+    var sctx = src.getContext('2d');
+    resetCtx(sctx);
+    sctx.clearRect(0, 0, W, H);
+    // landmark 是從「未鏡像」的原始影格算出來的，這裡跟 drawEye/drawLips
+    // 畫的圖層一樣是未鏡像座標系，鏡像統一在 onResults 疊回主畫布時做一次
+    sctx.drawImage(videoElement, 0, 0, W, H);
+
+    var cctx = cube.getContext('2d');
+    resetCtx(cctx);
+    cctx.clearRect(0, 0, W, H);
+    cctx.drawImage(src, 0, 0);
+    cctx.globalCompositeOperation = 'multiply';
+    cctx.drawImage(src, 0, 0); // x²
+    cctx.drawImage(src, 0, 0); // x³
+    cctx.globalCompositeOperation = 'source-over';
+
+    specCubeFrameSeq = frameSeq;
+    return cube;
+}
+
+// 把萃取出來的高光裁切到妝容範圍，再以 'screen' 疊回去。
+// 'screen' 對亮的地方提升多、對暗的地方幾乎不動，正是鏡面反光的行為。
+function applySpecular(maskLayer, amount, W, H) {
+    if (amount <= 0) return;
+    var cube = getSpecularCube(W, H);
+    if (!cube) return;
+
+    var spec = getScratchCanvas('spec-out', W, H);
+    var pctx = spec.getContext('2d');
+    resetCtx(pctx);
+    pctx.clearRect(0, 0, W, H);
+    pctx.drawImage(cube, 0, 0);
+    pctx.globalCompositeOperation = 'destination-in';
+    pctx.drawImage(maskLayer, 0, 0); // 沿用同一張羽化遮罩，高光邊緣跟妝容對齊
+    pctx.globalCompositeOperation = 'source-over';
+
+    canvasCtx.save();
+    canvasCtx.globalCompositeOperation = 'screen';
+    canvasCtx.globalAlpha = amount;
+    canvasCtx.drawImage(spec, 0, 0);
+    canvasCtx.restore();
+}
+
+// 眼影範圍是「上眼瞼往上長出一塊」的多邊形，蓋的是眼皮而不是整個眼睛開口。
+// FEATHER.eye 的 spread 收在 0.5 以下（見上方 FEATHER 表的說明），色塊只會
+// 往多邊形內側收，睫毛線那一側不管怎麼羽化都不可能長到眼球上。
+function drawEye(lm, W, H, item) {
+    var rgb = hexToRgb(item.color);
+    var finish = eyeFinishOf(item.subtitle);
+    var fw = faceWidthPx(lm, W);
+    [LEFT_UPPER_LID, RIGHT_UPPER_LID].forEach(function(lid, idx) {
+        var region = buildEyelidPolygon(lm, lid);
+        var layer = getScratchCanvas('eye-layer-' + idx, W, H);
+        var lctx = layer.getContext('2d');
+        resetCtx(lctx);
+        lctx.clearRect(0, 0, W, H);
+        fillSoft(lctx, region.all, W, H, rgb, fw * FEATHER.eye.width, FEATHER.eye.spread);
+
+        // 縱向漸層：濃度從睫毛根部往上遞減到透明，比較接近真實眼影暈染的手法，
+        // 不是羽化完就均勻平塗一整塊
+        var grad = lctx.createLinearGradient(0, region.lashY * H, 0, region.topY * H);
+        grad.addColorStop(0, 'rgba(0,0,0,1)');
+        grad.addColorStop(1, 'rgba(0,0,0,0)');
+        lctx.save();
+        lctx.globalCompositeOperation = 'destination-in';
+        lctx.fillStyle = grad;
+        lctx.fillRect(0, 0, W, H);
+        lctx.restore();
+
+        applyMakeupLayer(layer, finish.coverage, finish.luma);
+        applySpecular(layer, finish.gloss, W, H);
+    });
+}
+
+function drawLips(lm, W, H, item) {
+    var rgb = hexToRgb(item.color);
+    var finish = lipFinishOf(item.subtitle);
+    var fw = faceWidthPx(lm, W);
+    [UPPER_LIP, LOWER_LIP].forEach(function(part, idx) {
+        var layer = getScratchCanvas('lip-layer-' + idx, W, H);
+        var lctx = layer.getContext('2d');
+        resetCtx(lctx);
+        lctx.clearRect(0, 0, W, H);
+        fillSoft(lctx, part.map(function(i){ return lm[i]; }), W, H, rgb,
+                 fw * FEATHER.lip.width, FEATHER.lip.spread);
+
+        applyMakeupLayer(layer, finish.coverage, finish.luma);
+        applySpecular(layer, finish.gloss, W, H);
+    });
 }
 
 function drawProportionGuides(lm, W, H) {
