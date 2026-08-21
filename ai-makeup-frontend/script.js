@@ -67,27 +67,16 @@ var baseColors = [
 
 // ---------- 質感（finish）參數表 ----------
 //
+// 只剩底妝用得到：眼影/唇色改回最初版本的固定透明度渲染（見 drawEye/drawLips），
+// 不吃質感分級。
+//
 // coverage：色相/彩度的覆蓋率。
 // luma    ：明度往妝容色靠攏的比例。這個值同時就是「顯色度」與「遮蓋力」——
-//           調高越接近色票原色、質地越平（霧面）；調低越透、越保留原本的
-//           唇紋與皮膚起伏（潤澤 / 輕透）。1-luma 就是保留下來的原始光影細節。
-// gloss   ：鏡面高光強度（霧面為 0，等於把原本的反光壓掉）。
+//           調高越接近色票原色、質地越平；調低越透、越保留原本的皮膚起伏。
+//           1-luma 就是保留下來的原始光影細節。
 //
-// 色票上寫了絲絨/霧面/緞光/潤澤，但這些字以前對渲染完全沒有作用，四種質感
-// 畫出來一模一樣。這裡讓 subtitle 真的驅動渲染參數。
-var LIP_FINISHES = {
-    matte:  { coverage: 0.92, luma: 0.78, gloss: 0.00 },  // 霧面：遮蓋力最強、無反光
-    velvet: { coverage: 0.90, luma: 0.72, gloss: 0.10 },  // 絲絨：高遮蓋 + 極柔的漫反射微光
-    satin:  { coverage: 0.86, luma: 0.64, gloss: 0.30 },  // 緞光：中高遮蓋 + 明顯但柔和的高光
-    dewy:   { coverage: 0.78, luma: 0.54, gloss: 0.46 }   // 潤澤：偏透 + 強高光
-};
-var EYE_FINISHES = {
-    matte:   { coverage: 0.50, luma: 0.41, gloss: 0.00 },
-    satin:   { coverage: 0.47, luma: 0.34, gloss: 0.12 },
-    shimmer: { coverage: 0.45, luma: 0.31, gloss: 0.34 }  // 珠光
-};
-// 粉底的 luma 刻意壓得比唇/眼低很多：粉底是薄透的一層，明度拉太高整張臉會變面具。
-// 但也不能是 0——以前用純 'color' 時明度完全不動，「白皙淨透」這種淺色號畫上去
+// 粉底的 luma 刻意壓得比較低：粉底是薄透的一層，明度拉太高整張臉會變面具。
+// 但也不能是 0——純 'color' 時明度完全不動，「白皙淨透」這種淺色號畫上去
 // 亮度一點都不會提，跟深色號在臉上看起來幾乎一樣。
 var BASE_FINISHES = {
     matte:   { coverage: 0.38, luma: 0.25, glow: 0.00 },  // 持久 / 持妝 / 控油
@@ -95,19 +84,6 @@ var BASE_FINISHES = {
     dewy:    { coverage: 0.31, luma: 0.20, glow: 0.17 }   // 水潤 / 輕透
 };
 
-function lipFinishOf(subtitle) {
-    var s = subtitle || '';
-    if (s.indexOf('霧')   >= 0) return LIP_FINISHES.matte;   // 霧面唇膏、持久霧唇膏
-    if (s.indexOf('絲絨') >= 0) return LIP_FINISHES.velvet;
-    if (s.indexOf('潤澤') >= 0) return LIP_FINISHES.dewy;
-    return LIP_FINISHES.satin;
-}
-function eyeFinishOf(subtitle) {
-    var s = subtitle || '';
-    if (s.indexOf('珠光') >= 0) return EYE_FINISHES.shimmer;
-    if (s.indexOf('霧面') >= 0) return EYE_FINISHES.matte;
-    return EYE_FINISHES.satin;
-}
 function baseFinishOf(subtitle) {
     var s = subtitle || '';
     if (s.indexOf('控油') >= 0 || s.indexOf('持妝') >= 0 || s.indexOf('持久') >= 0) return BASE_FINISHES.matte;
@@ -115,7 +91,9 @@ function baseFinishOf(subtitle) {
     return BASE_FINISHES.natural;
 }
 
-// 這三個現在存的是整個色號物件（不再只是 hex 字串），因為渲染還要讀 subtitle 決定質感
+// 這三個存的是整個色號物件（不再只是 hex 字串）：底妝的 compositeMakeup
+// 要讀 subtitle 決定質感；眼影/唇色雖然改回不看質感的固定參數渲染，仍
+// 統一存物件方便色票 UI 顯示名稱/價格等其他欄位
 var activeLipColor = null;  var activeLipId  = null;
 var activeEyeColor = null;  var activeEyeId  = null;
 var activeBaseColor = null; var activeBaseId = null;
@@ -311,21 +289,15 @@ function faceWidthPx(lm, W) { return dist(lm[234], lm[454]) * W; }
 
 // width  = 羽化帶半寬佔臉寬的比例
 // spread = 帶子落在輪廓的哪一側（見上方 fillSoft 說明）
+//
+// 只剩底妝跟它的排除區在用：眼影/唇色本身改回最初版本的固定參數渲染
+// （見 drawEye/drawLips 裡的 fillFeathered），不吃這張表。
 var FEATHER = {
     base:     { width: 0.090, spread: 0.15 }, // 粉底：帶子偏內側，不溢到頭髮／背景
-    // 眼影：spread 從 0.62 收到 0.30（往內縮，而不是往外暈）。眼皮多邊形
-    // 最下緣就是睫毛線，緊貼著眼球；spread>0.5 時色塊會沿整條邊界往外長，
-    // 睫毛線那一側長出去就直接疊到眼白/虹膜上。改成 <0.5 讓色塊只會往
-    // 多邊形內側收，不管臉怎麼動，幾何上都不可能碰到眼球。
-    eye:      { width: 0.034, spread: 0.30 },
-    lip:      { width: 0.020, spread: 0.30 }, // 唇：窄而利落，色大致止於唇線
     eyeMask:  { width: 0.028, spread: 0.80 }, // 以下兩個是要從粉底挖掉的區域，
     browMask: { width: 0.026, spread: 1.00 }, // 一律往外蓋，確保完整遮住
-    // 底妝排除唇部用的範圍。原本 spread=0.90 比唇色自己的 FEATHER.lip
-    // （spread=0.30，往內縮）大出一大截，兩者之間空出一圈底妝跟唇色都沒
-    // 蓋到的原始膚色，看起來像嘴唇周圍有一圈不自然的膚色邊界。收到 0.55，
-    // 只比唇色本身的範圍略寬一點點（留一點餘裕防 landmark 抖動），縫隙就
-    // 幾乎不會被看到。
+    // 底妝排除唇部用的範圍：往外蓋一點點（留一點餘裕防 landmark 抖動），
+    // 避免嘴唇周圍露出一圈底妝跟唇色都沒蓋到的原始膚色
     lipMask:  { width: 0.020, spread: 0.55 }
 };
 
@@ -621,7 +593,6 @@ function smoothLandmarks(rawLm) {
 }
 
 function onResults(results) {
-    frameSeq++; // drawEye/drawLips 高光立方圖的快取鍵，同一幀內共用一次運算
     if (loadingOverlay.style.opacity !== '0') {
         loadingOverlay.style.opacity = '0';
         setTimeout(function(){ loadingOverlay.style.display = 'none'; }, 500);
@@ -1022,131 +993,109 @@ function compositeMakeup(lm, W, H, baseItem) {
     canvasCtx.drawImage(outCanvas, 0, 0, b.w, b.h, b.x, b.y, b.w, b.h);
 }
 
-// ---------- 眼影 / 唇色：幾何遮罩 + canvas 混合模式 ----------
+// ---------- 眼影 / 唇色：改回最初版本的渲染方式 ----------
 //
-// 底妝留在上面的逐像素合成路徑，因為皮膚跟頭髮/眉毛/眼睛/嘴唇的顏色差異
-// 夠大，逐像素判斷得很準。但眼影和唇色不適合走同一條路：
-//   - 唇色越裸（越接近膚色）判別器就越容易誤判，「有上色的皮膚」跟「本來
-//     就很淡的嘴唇」在色度平面上幾乎疊在一起，結果是唇線外溢色、裸色系
-//     幾乎看不出嘴唇。
-//   - 眼影範圍本身沒辦法用「這是不是皮膚」簡單二分——眼球不是皮膚，但也
-//     不該被歸類成「可以塗眼影」，逐像素判別在這裡沒有天然的判斷依據。
-// 這兩個部位改回純幾何：範圍完全由 landmark 決定，不看像素顏色，用 canvas
-// 內建的 'color'（取妝容色相/彩度）+ 'luminosity'（取妝容明度）混合模式
-// 直接畫到主畫布上。
+// 底妝維持現在這套逐像素合成（皮膚跟其他部位色差夠大，判斷得準，效果最好）。
+// 眼影和唇色則改回本次改動之前、最初的做法：純幾何遮罩（不判斷像素顏色）
+// 搭配「往重心縮放疊層」羽化，直接用 canvas 混合模式畫上去，不套質感/
+// 高光系統。
 
-function applyMakeupLayer(layer, coverage, luma) {
-    canvasCtx.save();
-    canvasCtx.globalCompositeOperation = 'color';
-    canvasCtx.globalAlpha = coverage;
-    canvasCtx.drawImage(layer, 0, 0);
-    if (luma > 0) {
-        canvasCtx.globalCompositeOperation = 'luminosity';
-        canvasCtx.globalAlpha = luma;
-        canvasCtx.drawImage(layer, 0, 0);
+// 原本靠 ctx.filter 的 CSS blur 做羽化；實測在部分行動瀏覽器上不管把模糊
+// 半徑調多大都完全沒有效果（filter 沒有真的生效），導致邊緣一直是硬的。
+// 改成完全不依賴 filter 的做法：把同一個形狀往「重心」方向一圈一圈縮小，
+// 疊很多層（steps 層），每一層都用同一個很低的透明度。疊圖時透明度會自然
+// 複合——最外圈只被 1 層蓋到，幾乎看不見；越靠中心被越多層蓋到，濃度越高，
+// 疊出平滑的漸層。純粹是圖形合成的數學（source-over alpha 疊加），
+// 不管瀏覽器支不支援模糊濾鏡都保證會生效。
+//
+// featherRatio 控制縮小的範圍（0~1，例如 0.4 代表最內圈縮到只剩 60% 大小，
+// 範圍越大羽化帶越寬）；maxAlpha 是疊滿 steps 層後、正中心逼近的總透明度。
+function fillFeathered(ctx, pts, W, H, rgb, maxAlpha, featherRatio, steps) {
+    steps = steps || 16;
+    var cx = 0, cy = 0;
+    pts.forEach(function(p) { cx += p.x; cy += p.y; });
+    cx /= pts.length; cy /= pts.length;
+
+    // 疊 steps 層、每層透明度 a 之後，中心的複合透明度 = 1-(1-a)^steps，
+    // 反推出每層要用的 a 才能讓最終正好逼近 maxAlpha
+    var a = 1 - Math.pow(1 - maxAlpha, 1 / steps);
+
+    ctx.save();
+    ctx.fillStyle = 'rgb(' + rgb.r + ',' + rgb.g + ',' + rgb.b + ')';
+    ctx.globalAlpha = a;
+    for (var i = 0; i < steps; i++) {
+        var k = i / (steps - 1); // 0：最外圈（原尺寸）→ 1：最內圈（縮最多）
+        var scale = 1 - featherRatio * k;
+        var scaledPts = pts.map(function(p) {
+            return { x: cx + (p.x - cx) * scale, y: cy + (p.y - cy) * scale };
+        });
+        tracePath(ctx, scaledPts, W, H);
+        ctx.fill();
     }
-    canvasCtx.restore();
+    ctx.restore();
 }
 
-// 質感高光的來源：把目前影格自乘三次（x³），中間調被壓掉、只留接近白的
-// 鏡面反光，位置自然跟著真實光源走，不用假造一個橢圓高光。同一幀內眼影
-// 跟唇色可能都要用，用 frameSeq 快取避免算兩次。
-var frameSeq = 0;
-var specCubeFrameSeq = -1;
-function getSpecularCube(W, H) {
-    if (!videoElement.videoWidth) return null;
-    var cube = getScratchCanvas('spec-cube', W, H);
-    if (specCubeFrameSeq === frameSeq) return cube;
-
-    var src = getScratchCanvas('spec-src', W, H);
-    var sctx = src.getContext('2d');
-    resetCtx(sctx);
-    sctx.clearRect(0, 0, W, H);
-    // landmark 是從「未鏡像」的原始影格算出來的，這裡跟 drawEye/drawLips
-    // 畫的圖層一樣是未鏡像座標系，鏡像統一在 onResults 疊回主畫布時做一次
-    sctx.drawImage(videoElement, 0, 0, W, H);
-
-    var cctx = cube.getContext('2d');
-    resetCtx(cctx);
-    cctx.clearRect(0, 0, W, H);
-    cctx.drawImage(src, 0, 0);
-    cctx.globalCompositeOperation = 'multiply';
-    cctx.drawImage(src, 0, 0); // x²
-    cctx.drawImage(src, 0, 0); // x³
-    cctx.globalCompositeOperation = 'source-over';
-
-    specCubeFrameSeq = frameSeq;
-    return cube;
-}
-
-// 把萃取出來的高光裁切到妝容範圍，再以 'screen' 疊回去。
-// 'screen' 對亮的地方提升多、對暗的地方幾乎不動，正是鏡面反光的行為。
-function applySpecular(maskLayer, amount, W, H) {
-    if (amount <= 0) return;
-    var cube = getSpecularCube(W, H);
-    if (!cube) return;
-
-    var spec = getScratchCanvas('spec-out', W, H);
-    var pctx = spec.getContext('2d');
-    resetCtx(pctx);
-    pctx.clearRect(0, 0, W, H);
-    pctx.drawImage(cube, 0, 0);
-    pctx.globalCompositeOperation = 'destination-in';
-    pctx.drawImage(maskLayer, 0, 0); // 沿用同一張羽化遮罩，高光邊緣跟妝容對齊
-    pctx.globalCompositeOperation = 'source-over';
-
-    canvasCtx.save();
-    canvasCtx.globalCompositeOperation = 'screen';
-    canvasCtx.globalAlpha = amount;
-    canvasCtx.drawImage(spec, 0, 0);
-    canvasCtx.restore();
-}
-
-// 眼影範圍是「上眼瞼往上長出一塊」的多邊形，蓋的是眼皮而不是整個眼睛開口。
-// FEATHER.eye 的 spread 收在 0.5 以下（見上方 FEATHER 表的說明），色塊只會
-// 往多邊形內側收，睫毛線那一側不管怎麼羽化都不可能長到眼球上。
+// 眼影範圍改用「上眼瞼往上長出一塊」的多邊形，蓋的是眼皮而不是整個眼睛開口
 function drawEye(lm, W, H, item) {
     var rgb = hexToRgb(item.color);
-    var finish = eyeFinishOf(item.subtitle);
-    var fw = faceWidthPx(lm, W);
-    [LEFT_UPPER_LID, RIGHT_UPPER_LID].forEach(function(lid, idx) {
-        var region = buildEyelidPolygon(lm, lid);
+    var regions = [
+        buildEyelidPolygon(lm, LEFT_UPPER_LID),
+        buildEyelidPolygon(lm, RIGHT_UPPER_LID)
+    ];
+    regions.forEach(function(region, idx) {
         var layer = getScratchCanvas('eye-layer-' + idx, W, H);
-        var lctx = layer.getContext('2d');
-        resetCtx(lctx);
-        lctx.clearRect(0, 0, W, H);
-        fillSoft(lctx, region.all, W, H, rgb, fw * FEATHER.eye.width, FEATHER.eye.spread);
+        var layerCtx = layer.getContext('2d');
+        layerCtx.clearRect(0, 0, W, H);
+        fillFeathered(layerCtx, region.all, W, H, rgb, 0.85, 0.45, 16);
 
-        // 縱向漸層：濃度從睫毛根部往上遞減到透明，比較接近真實眼影暈染的手法，
-        // 不是羽化完就均勻平塗一整塊
-        var grad = lctx.createLinearGradient(0, region.lashY * H, 0, region.topY * H);
+        // 光靠模糊只有色塊「邊緣」會變淡，中心到邊緣之間仍是均勻濃度，
+        // 大範圍時看起來像一整塊平塗的色塊。這裡疊一個縱向漸層遮罩（destination-in），
+        // 讓濃度從睫毛根部往上自然遞減到透明，比較像真實眼影暈染的手法而不是色塊+模糊邊
+        var grad = layerCtx.createLinearGradient(0, region.lashY * H, 0, region.topY * H);
         grad.addColorStop(0, 'rgba(0,0,0,1)');
         grad.addColorStop(1, 'rgba(0,0,0,0)');
-        lctx.save();
-        lctx.globalCompositeOperation = 'destination-in';
-        lctx.fillStyle = grad;
-        lctx.fillRect(0, 0, W, H);
-        lctx.restore();
+        layerCtx.save();
+        layerCtx.globalCompositeOperation = 'destination-in';
+        layerCtx.fillStyle = grad;
+        layerCtx.fillRect(0, 0, W, H);
+        layerCtx.restore();
 
-        applyMakeupLayer(layer, finish.coverage, finish.luma);
-        applySpecular(layer, finish.gloss, W, H);
+        // 'color' 是主要機制（保留眼窩原本明暗），中心透明度抓在 45% 上下、
+        // 靠漸層遮罩+模糊自然退到 0%；'overlay' 疊一點點加強眼摺/眼尾的立體深淺
+        // （用 overlay 而不是 color-burn，是因為 color-burn 疊加彩色底之後很容易死黑糊成一團）
+        canvasCtx.save();
+        canvasCtx.globalCompositeOperation = 'color';
+        canvasCtx.globalAlpha = 0.45;
+        canvasCtx.drawImage(layer, 0, 0);
+        canvasCtx.globalCompositeOperation = 'overlay';
+        canvasCtx.globalAlpha = 0.15;
+        canvasCtx.drawImage(layer, 0, 0);
+        canvasCtx.restore();
     });
 }
 
 function drawLips(lm, W, H, item) {
     var rgb = hexToRgb(item.color);
-    var finish = lipFinishOf(item.subtitle);
-    var fw = faceWidthPx(lm, W);
-    [UPPER_LIP, LOWER_LIP].forEach(function(part, idx) {
+    var parts = [
+        UPPER_LIP.map(function(i){ return lm[i]; }),
+        LOWER_LIP.map(function(i){ return lm[i]; })
+    ];
+    parts.forEach(function(pts, idx) {
         var layer = getScratchCanvas('lip-layer-' + idx, W, H);
-        var lctx = layer.getContext('2d');
-        resetCtx(lctx);
-        lctx.clearRect(0, 0, W, H);
-        fillSoft(lctx, part.map(function(i){ return lm[i]; }), W, H, rgb,
-                 fw * FEATHER.lip.width, FEATHER.lip.spread);
+        var layerCtx = layer.getContext('2d');
+        layerCtx.clearRect(0, 0, W, H);
+        fillFeathered(layerCtx, pts, W, H, rgb, 0.85, 0.35, 14);
 
-        applyMakeupLayer(layer, finish.coverage, finish.luma);
-        applySpecular(layer, finish.gloss, W, H);
+        // 唇色需要比眼影更明顯，中心透明度抓在 72% 左右（落在 70-90% 區間，
+        // 比原本 80% 略降一點搭配更寬的羽化），'multiply' 疊一點點加深唇縫/唇珠陰影，強化立體感
+        canvasCtx.save();
+        canvasCtx.globalCompositeOperation = 'color';
+        canvasCtx.globalAlpha = 0.72;
+        canvasCtx.drawImage(layer, 0, 0);
+        canvasCtx.globalCompositeOperation = 'multiply';
+        canvasCtx.globalAlpha = 0.15;
+        canvasCtx.drawImage(layer, 0, 0);
+        canvasCtx.restore();
     });
 }
 
