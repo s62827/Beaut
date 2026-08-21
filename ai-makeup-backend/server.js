@@ -94,6 +94,11 @@ app.post('/api/analyze', analyzeLimiter, async (req, res) => {
         );
 
         if (!response.ok) {
+            // 原本這裡直接回 502 沒有印任何東西到 console，Render 的 log 上完全看不出
+            // Gemini 真正的錯誤原因（常見的是 API 金鑰有 IP/referrer 限制擋掉部署環境、
+            // 或免費額度用完回 429）。印出 Gemini 實際的狀態碼跟錯誤內容，才診斷得出來。
+            const errText = await response.text().catch(function () { return '(無法讀取錯誤內容)'; });
+            console.error('Gemini API 呼叫失敗，狀態碼 ' + response.status + '：' + errText.slice(0, 500));
             return res.status(502).json({ error: 'Upstream Gemini API error', status: response.status });
         }
 
@@ -104,6 +109,7 @@ app.post('/api/analyze', analyzeLimiter, async (req, res) => {
         const parsed = text ? extractJson(text) : null;
 
         if (!parsed) {
+            console.error('Gemini 回應解析失敗，原始內容：' + JSON.stringify(data).slice(0, 500));
             return res.status(502).json({ error: 'Failed to parse Gemini response' });
         }
 
