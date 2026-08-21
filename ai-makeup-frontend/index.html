@@ -96,47 +96,8 @@
         </div>
     </main>
 
-    <footer class="p-6 pt-2 bg-white border-t border-gray-50">
-        <button id="cart-btn" class="w-full bg-[#1a1a1a] text-white py-4 rounded-xl font-bold text-[11px] tracking-[0.3em] uppercase shadow-lg shadow-gray-200">加入購物清單</button>
-    </footer>
-</div>
-
-<div id="cart-screen" class="hidden max-w-md mx-auto min-h-screen flex flex-col bg-white shadow-xl">
-    <header class="p-5 bg-white border-b border-gray-100 flex items-center relative">
-        <button id="cart-back-btn" class="flex items-center gap-1 text-xs font-bold tracking-wider text-[#1a1a1a] active:scale-95 transition">
-            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/></svg>
-            返回
-        </button>
-        <div class="flex-grow text-center">
-            <h1 class="text-sm font-bold tracking-[0.2em] uppercase text-[#333]">購物清單</h1>
-            <p class="text-[9px] text-[#1a1a1a] mt-1 tracking-[0.2em] uppercase font-bold italic">My Selection</p>
-        </div>
-        <div class="w-12"></div>
-    </header>
-    <main class="flex-grow overflow-y-auto px-6 py-6">
-        <div id="cart-empty" class="flex flex-col items-center justify-center h-60 text-center">
-            <svg xmlns="http://www.w3.org/2000/svg" class="h-12 w-12 text-gray-200 mb-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z"/></svg>
-            <p class="text-xs text-gray-400 tracking-wider">尚未選擇任何產品</p>
-            <p class="text-[10px] text-gray-300 mt-1">請回到試妝頁面選擇妝容</p>
-        </div>
-        <div id="cart-items" class="space-y-3"></div>
-        <div id="cart-summary" class="hidden mt-6 p-4 bg-gray-50 rounded-2xl border border-gray-100">
-            <h3 class="text-[10px] font-bold tracking-widest uppercase text-gray-400 mb-3">訂單摘要</h3>
-            <div class="space-y-2">
-                <div class="flex justify-between text-xs text-gray-600"><span>商品小計</span><span id="subtotal-price">NT$ 0</span></div>
-                <div class="flex justify-between text-xs text-gray-600"><span>運費</span><span class="text-green-600 font-bold">免費</span></div>
-                <div class="h-px bg-gray-200 my-2"></div>
-                <div class="flex justify-between text-sm font-bold text-[#1a1a1a]"><span>總計</span><span id="total-price">NT$ 0</span></div>
-            </div>
-        </div>
-    </main>
-    <footer class="p-6 pt-2 bg-white border-t border-gray-50 space-y-2">
-        <button class="w-full bg-[#1a1a1a] text-white py-4 rounded-xl font-bold text-[11px] tracking-[0.3em] uppercase shadow-lg shadow-gray-200">立即結帳</button>
-        <button id="cart-back-btn2" class="w-full border border-gray-200 text-[#1a1a1a] py-3 rounded-xl font-bold text-[11px] tracking-[0.3em] uppercase active:scale-95 transition">繼續選購</button>
-    </footer>
 </div>
 
 <script src="script.js"></script>
-<script src="cart.js"></script>
 </body>
 </html>
