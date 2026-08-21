@@ -17,12 +17,14 @@ var BACKEND_URL = window.AI_BACKEND_URL || (window.location.origin + "/api/analy
 var showMakeup = true;
 var showGuides = false;
 var lastLandmarks = null;
-// 渲染解析度。舊版寫死 640，理由是「羽化用的是固定像素值，畫布一大暈染比例就失真」。
-// 羽化改成跟臉寬成比例之後那個理由已經不成立，現在真正的限制換成逐像素合成的 CPU
-// 成本——而那個成本在旗艦機跟入門機之間差好幾倍，寫死任何一個值都會有一邊吃虧。
-// 所以改成量測實際耗時自動升降級：從跟舊版一樣的 640 起跳（慢的裝置不會比現在差），
-// 跑得夠快才往上加。指數移動平均 + 冷卻期，避免單幀抖動就改解析度造成畫面跳動。
-var RENDER_TIERS = [640, 800, 960];
+// 渲染解析度。原本想比照鏡頭原生解析度做自動升降級（640/800/960），但那需要
+// 鏡頭同步請求到 960x720，而 MediaPipe 每一幀都要處理那張更大的影格——這個成本
+// 不管裝置快慢都得付，且完全不受下面的檔位機制影響（鏡頭解析度在啟動時就決定了，
+// 跟每幀量測的效能檔位是兩件事）。實機測試證實這是全面的效能退步，所以先把鏡頭
+// 退回 640x480、檔位只留一級。下面的量測/升降級機制保留但暫時是無作用的死碼——
+// 之後如果要讓鏡頭解析度也能動態調整（例如量到裝置夠快才用更高解析度重啟串流），
+// 這裡不用重寫。
+var RENDER_TIERS = [640];
 var renderTier = 0;
 var compositeMsAvg = 0;
 var tierCooldown = 0;
@@ -769,37 +771,53 @@ function getReadbackCanvas(key, W, H) {
     return c;
 }
 
-function buildWeightMap(lm, W, H, fw, baseItem, eyeItem, lipItem) {
-    var packed = getReadbackCanvas('weight-map', W, H);
+// pts 是 landmark 的原始 0~1 正規化座標（相對整個畫面）。tracePath/fillSoft
+// 會把座標乘上傳進去的畫布寬高，所以只要把座標換算成「相對 bbox 的 0~1」，
+// 再把 bbox 的寬高當成畫布寬高傳進去，就能讓同一套函式在 bbox-local 座標系
+// 裡工作，不用改 tracePath 本身。
+function toLocalPts(pts, b, W, H) {
+    return pts.map(function(p) {
+        return { x: (p.x * W - b.x) / b.w, y: (p.y * H - b.y) / b.h };
+    });
+}
+
+// 舊版這裡的離屏畫布固定用整個畫面尺寸（W,H）：底妝、雙眼遮罩、雙眉遮罩、
+// 唇遮罩、雙眼影、雙唇共 10 個部位，每一幀都要在整張畫布上 clearRect + 模糊，
+// 不管臉在畫面裡實際佔多大——臉通常只佔 3-4 成，等於白白多算六成像素；
+// ctx.filter 不支援、退回 Kawase 模糊的裝置上更嚴重（每部位 12 次全畫布
+// drawImage，10 個部位就是 120 次）。這是先前手機變卡的主因之一，改成只在
+// faceBounds() 算出的包圍盒內操作。
+function buildWeightMap(lm, W, H, b, fw, baseItem, eyeItem, lipItem) {
+    var packed = getReadbackCanvas('weight-map', b.w, b.h);
     var pctx = packed.getContext('2d');
     resetCtx(pctx);
     pctx.fillStyle = '#000';
-    pctx.fillRect(0, 0, W, H);
+    pctx.fillRect(0, 0, b.w, b.h);
 
     if (baseItem) {
-        var faceLayer = getScratchCanvas('base-face', W, H);
+        var faceLayer = getScratchCanvas('base-face', b.w, b.h);
         var faceCtx = faceLayer.getContext('2d');
         resetCtx(faceCtx);
-        faceCtx.clearRect(0, 0, W, H);
-        fillSoft(faceCtx, FACE_OVAL.map(function(i){ return lm[i]; }), W, H, W_BASE,
+        faceCtx.clearRect(0, 0, b.w, b.h);
+        fillSoft(faceCtx, toLocalPts(FACE_OVAL.map(function(i){ return lm[i]; }), b, W, H), b.w, b.h, W_BASE,
                  fw * FEATHER.base.width, FEATHER.base.spread);
 
         // 幾何排除區。逐像素的膚色判別其實已經會擋掉眼睛/眉毛/嘴唇，但那是
         // 「軟」的判斷，遇到反光的眼白或很淡的眉毛可能漏掉；這幾塊是硬保證。
-        var mask = getScratchCanvas('base-exclusion-mask', W, H);
+        var mask = getScratchCanvas('base-exclusion-mask', b.w, b.h);
         var maskCtx = mask.getContext('2d');
         resetCtx(maskCtx);
-        maskCtx.clearRect(0, 0, W, H);
+        maskCtx.clearRect(0, 0, b.w, b.h);
         var maskRgb = { r: 255, g: 255, b: 255 };
         [LEFT_EYE_REGION, RIGHT_EYE_REGION].forEach(function(region) {
-            fillSoft(maskCtx, region.map(function(i){ return lm[i]; }), W, H, maskRgb,
+            fillSoft(maskCtx, toLocalPts(region.map(function(i){ return lm[i]; }), b, W, H), b.w, b.h, maskRgb,
                      fw * FEATHER.eyeMask.width, FEATHER.eyeMask.spread);
         });
         [LEFT_EYEBROW, RIGHT_EYEBROW].forEach(function(region) {
-            fillSoft(maskCtx, region.map(function(i){ return lm[i]; }), W, H, maskRgb,
+            fillSoft(maskCtx, toLocalPts(region.map(function(i){ return lm[i]; }), b, W, H), b.w, b.h, maskRgb,
                      fw * FEATHER.browMask.width, FEATHER.browMask.spread);
         });
-        fillSoft(maskCtx, LIP_OUTLINE.map(function(i){ return lm[i]; }), W, H, maskRgb,
+        fillSoft(maskCtx, toLocalPts(LIP_OUTLINE.map(function(i){ return lm[i]; }), b, W, H), b.w, b.h, maskRgb,
                  fw * FEATHER.lipMask.width, FEATHER.lipMask.spread);
 
         faceCtx.save();
@@ -814,22 +832,22 @@ function buildWeightMap(lm, W, H, fw, baseItem, eyeItem, lipItem) {
     if (eyeItem) {
         [LEFT_UPPER_LID, RIGHT_UPPER_LID].forEach(function(lid, idx) {
             var region = buildEyelidPolygon(lm, lid);
-            var layer = getScratchCanvas('eye-layer-' + idx, W, H);
+            var layer = getScratchCanvas('eye-layer-' + idx, b.w, b.h);
             var lctx = layer.getContext('2d');
             resetCtx(lctx);
-            lctx.clearRect(0, 0, W, H);
-            fillSoft(lctx, region.all, W, H, W_EYE, fw * FEATHER.eye.width, FEATHER.eye.spread);
+            lctx.clearRect(0, 0, b.w, b.h);
+            fillSoft(lctx, toLocalPts(region.all, b, W, H), b.w, b.h, W_EYE, fw * FEATHER.eye.width, FEATHER.eye.spread);
 
             // 縱向漸層：濃度從睫毛根部往上遞減到透明。羽化只處理「邊緣」，
             // 中心到邊緣之間仍是均勻濃度，大範圍時看起來像一整塊平塗；
             // 這一層才是真實眼影暈染的手法
-            var grad = lctx.createLinearGradient(0, region.lashY * H, 0, region.topY * H);
+            var grad = lctx.createLinearGradient(0, region.lashY * H - b.y, 0, region.topY * H - b.y);
             grad.addColorStop(0, 'rgba(0,0,0,1)');
             grad.addColorStop(1, 'rgba(0,0,0,0)');
             lctx.save();
             lctx.globalCompositeOperation = 'destination-in';
             lctx.fillStyle = grad;
-            lctx.fillRect(0, 0, W, H);
+            lctx.fillRect(0, 0, b.w, b.h);
             lctx.restore();
 
             pctx.globalCompositeOperation = 'lighter';
@@ -840,7 +858,7 @@ function buildWeightMap(lm, W, H, fw, baseItem, eyeItem, lipItem) {
     if (lipItem) {
         pctx.globalCompositeOperation = 'lighter';
         [UPPER_LIP, LOWER_LIP].forEach(function(part) {
-            fillSoft(pctx, part.map(function(i){ return lm[i]; }), W, H, W_LIP,
+            fillSoft(pctx, toLocalPts(part.map(function(i){ return lm[i]; }), b, W, H), b.w, b.h, W_LIP,
                      fw * FEATHER.lip.width, FEATHER.lip.spread);
         });
     }
@@ -851,6 +869,13 @@ function buildWeightMap(lm, W, H, fw, baseItem, eyeItem, lipItem) {
 
 // 逐像素只跑臉的 bounding box，這是讓 CPU 方案可行的關鍵。
 // 邊界要留出羽化往外暈開的餘裕，否則會把漸層切掉一條硬邊。
+//
+// 寬高量化到 32px 網格：臉部平滑移動時，量出來的 bbox 每幀都會有一兩像素的
+// 抖動。若讓離屏畫布尺寸原封不動跟著 bbox 走，canvas.width/height 的 setter
+// 只要數值一變就會整個重新配置底層記憶體（不是簡單的縮放），等於每幀都在
+// 重新配置一整批畫布——這件事本身就不便宜，尤其在手機 GPU 上。量化後同一個
+// 網格內的抖動不會觸發重新配置，畫布只在臉部明顯移動、跨過網格邊界時才重建。
+var BBOX_GRID = 32;
 function faceBounds(lm, W, H, fw) {
     var minX = 1, minY = 1, maxX = 0, maxY = 0;
     for (var i = 0; i < FACE_OVAL.length; i++) {
@@ -865,7 +890,10 @@ function faceBounds(lm, W, H, fw) {
     var y0 = Math.max(0, Math.floor(minY * H - pad));
     var x1 = Math.min(W, Math.ceil(maxX * W + pad));
     var y1 = Math.min(H, Math.ceil(maxY * H + pad));
-    return { x: x0, y: y0, w: Math.max(1, x1 - x0), h: Math.max(1, y1 - y0) };
+    var w = Math.max(1, x1 - x0), h = Math.max(1, y1 - y0);
+    var qw = Math.min(W - x0, Math.ceil(w / BBOX_GRID) * BBOX_GRID);
+    var qh = Math.min(H - y0, Math.ceil(h / BBOX_GRID) * BBOX_GRID);
+    return { x: x0, y: y0, w: Math.max(1, qw), h: Math.max(1, qh) };
 }
 
 // ---------- 影像證據：膚色 / 唇色參考 ----------
@@ -1056,6 +1084,7 @@ function compositeMakeup(lm, W, H, baseItem, eyeItem, lipItem) {
 
     var fw = faceWidthPx(lm, W);
     if (!(fw > 1)) return;
+    var b = faceBounds(lm, W, H, fw);
 
     // landmark 算在「未鏡像」的原始影格上，權重圖也畫在同一個座標系，
     // 所以這裡不鏡像；鏡像統一在 onResults 疊回主畫布時做一次
@@ -1064,11 +1093,10 @@ function compositeMakeup(lm, W, H, baseItem, eyeItem, lipItem) {
     resetCtx(sctx);
     sctx.drawImage(videoElement, 0, 0, W, H);
 
-    var packed = buildWeightMap(lm, W, H, fw, baseItem, eyeItem, lipItem);
-    var b = faceBounds(lm, W, H, fw);
+    var packed = buildWeightMap(lm, W, H, b, fw, baseItem, eyeItem, lipItem);
 
     var srcData = sctx.getImageData(b.x, b.y, b.w, b.h);
-    var wData = packed.getContext('2d').getImageData(b.x, b.y, b.w, b.h);
+    var wData = packed.getContext('2d').getImageData(0, 0, b.w, b.h);
 
     var skinRef = sampleRef(srcData.data, b.x, b.y, b.w, b.h, W, H,
                             SKIN_REF_POINTS.map(function(i){ return lm[i]; }));
@@ -1091,15 +1119,15 @@ function compositeMakeup(lm, W, H, baseItem, eyeItem, lipItem) {
     );
 
     // 合成結果貼回主畫布。putImageData 不吃 transform，所以先放進離屏畫布，
-    // 再用 drawImage 走 onResults 那層鏡像矩陣疊上去
-    // 這張離屏畫布固定用整個畫面的尺寸，不跟著 bbox 走：bbox 會隨臉部移動每幀
-    // 變動個幾像素，若照 bbox 開尺寸等於每幀都在重新配置畫布。bbox 以外的殘影
-    // 不影響結果，因為下面的 drawImage 只取 bbox 那塊。
-    var outCanvas = getScratchCanvas('composited', W, H);
+    // 再用 drawImage 走 onResults 那層鏡像矩陣疊上去。這張畫布原本固定用整個
+    // 畫面尺寸，理由是 bbox 每幀抖動的話用 bbox 尺寸開圖等於每幀重建畫布——
+    // 但 faceBounds() 現在已經把寬高量化到網格，同一個網格內的抖動不會觸發
+    // 重建，所以可以放心縮小到 bbox 尺寸，不用再犧牲成整張畫面。
+    var outCanvas = getScratchCanvas('composited', b.w, b.h);
     var octx = outCanvas.getContext('2d');
     resetCtx(octx);
-    octx.putImageData(srcData, b.x, b.y);
-    canvasCtx.drawImage(outCanvas, b.x, b.y, b.w, b.h, b.x, b.y, b.w, b.h);
+    octx.putImageData(srcData, 0, 0);
+    canvasCtx.drawImage(outCanvas, 0, 0, b.w, b.h, b.x, b.y, b.w, b.h);
 }
 
 function drawProportionGuides(lm, W, H) {
@@ -1126,9 +1154,7 @@ function startCamera() {
     faceMesh.onResults(onResults);
     var camera = new Camera(videoElement, {
         onFrame: async function(){ await faceMesh.send({ image: videoElement }); },
-        // 維持 4:3，跟原本的 640x480 同比例、取景範圍不變；解析度拉高是為了讓
-        // 上面的效能檔位在快的裝置上有真正的原生像素可用，而不是把 640 放大
-        width: 960, height: 720, facingMode: 'user'
+        width: 640, height: 480, facingMode: 'user'
     });
     camera.start();
 }
