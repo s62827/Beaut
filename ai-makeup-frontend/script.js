@@ -10,7 +10,6 @@ var analyzeBtn     = document.getElementById('ai-analyze-btn');
 var scanBar        = document.getElementById('scan-bar');
 var aiPanel        = document.getElementById('ai-result-panel');
 var aiText         = document.getElementById('ai-analysis-text');
-var flashOverlay   = document.getElementById('flash-overlay');
 
 // 後端代理位址：預設打「目前這個網頁的來源」+ /api/analyze（同源部署時就不用改）
 // 如果前後端不同網域，可在頁面載入前設定 window.AI_BACKEND_URL 覆蓋
@@ -21,25 +20,26 @@ var lastLandmarks = null;
 var RENDER_MAX_WIDTH = 640; // 妝容繪製畫布的最大寬度，避免手機高解析度鏡頭讓模糊暈染比例失真
 
 var lipColors = [
-    { id: 'l1', name: 'Dior 999 正紅',     color: '#9F1C24', price: 1200, subtitle: 'Rouge Dior Velvet' },
-    { id: 'l2', name: 'YSL R12 橘調正紅',  color: '#D2401F', price: 1150, subtitle: 'Rouge Pur Couture' },
-    { id: 'l3', name: 'MAC 奶茶裸粉',      color: '#AD7A6C', price: 780,  subtitle: 'Velvet Teddy' },
-    { id: 'l4', name: 'Chanel 玫瑰豆沙',   color: '#B66862', price: 1250, subtitle: 'Rouge Coco 434' },
-    { id: 'l5', name: 'NARS 亮橘紅',       color: '#E2432B', price: 980,  subtitle: 'Powermatte Dragon Girl' }
+    { id: 'l1', name: '經典正紅',   color: '#9F1C24', price: 1200, subtitle: '絲絨唇膏' },
+    { id: 'l2', name: '橘調正紅',   color: '#D2401F', price: 1150, subtitle: '緞光唇膏' },
+    { id: 'l3', name: '奶茶裸粉',   color: '#AD7A6C', price: 780,  subtitle: '霧面唇膏' },
+    { id: 'l4', name: '玫瑰豆沙',   color: '#B66862', price: 1250, subtitle: '潤澤唇膏' },
+    { id: 'l5', name: '亮橘紅',     color: '#E2432B', price: 980,  subtitle: '持久霧唇膏' }
 ];
 
 var eyeColors = [
-    { id: 'e1', name: 'MAC 大地棕',            color: '#8B6552', price: 680,  subtitle: 'Soft Brown' },
-    { id: 'e2', name: 'Charlotte Tilbury 裸粉玫瑰', color: '#C99385', price: 2200, subtitle: 'Pillow Talk' },
-    { id: 'e3', name: 'Urban Decay 玫瑰裸色',  color: '#BE9284', price: 2100, subtitle: 'Naked3' },
-    { id: 'e4', name: 'NARS 香檳金',           color: '#CBA876', price: 1450, subtitle: 'Duo Star Struck' }
+    { id: 'e1', name: '大地棕',     color: '#8B6552', price: 680,  subtitle: '霧面眼影' },
+    { id: 'e2', name: '裸粉玫瑰',   color: '#C99385', price: 2200, subtitle: '四色眼影盤' },
+    { id: 'e3', name: '玫瑰裸色',   color: '#BE9284', price: 2100, subtitle: '大地系眼影盤' },
+    { id: 'e4', name: '香檳金',     color: '#CBA876', price: 1450, subtitle: '雙色珠光眼影' }
 ];
 
 var baseColors = [
-    { id: 'b1', name: 'Dior 2N 中性偏黃',      color: '#E6C6A2', price: 1750, subtitle: 'Forever Foundation' },
-    { id: 'b2', name: 'Estée Lauder 1W2 Sand', color: '#D9AC82', price: 1650, subtitle: 'Double Wear' },
-    { id: 'b3', name: 'NARS Deauville 自然調', color: '#E0BC90', price: 1780, subtitle: 'Natural Radiant' },
-    { id: 'b4', name: 'MAC NC30 人氣色號',     color: '#C8935F', price: 1180, subtitle: 'Studio Fix Fluid' }
+    { id: 'b0', name: '白皙淨透',   color: '#F3DCC0', price: 1690, subtitle: '輕透粉底液' },
+    { id: 'b1', name: '中性偏黃',   color: '#E6C6A2', price: 1750, subtitle: '持久粉底液' },
+    { id: 'b2', name: '沙色自然',   color: '#D9AC82', price: 1650, subtitle: '持妝粉底液' },
+    { id: 'b3', name: '自然透亮',   color: '#E0BC90', price: 1780, subtitle: '水潤粉底液' },
+    { id: 'b4', name: '蜜糖膚色',   color: '#C8935F', price: 1180, subtitle: '控油粉底液' }
 ];
 
 var activeLipColor = null;  var activeLipId  = null;
@@ -206,6 +206,30 @@ function estimateUndertone(rgb) {
     return '中性';
 }
 
+// 唇色/眼影跟粉底不同：色彩理論數值只拿來「排除」明顯不搭的選項
+// （色差大、冷暖調性衝突），不是拿來決定「最終最好看」的答案——
+// 好不好看常帶有刻意的對比/氣色感，不是單純數值最小就最好。
+// 這裡只負責排名，取分數最好的前幾名當候選，真正的最終選擇交給 Gemini。
+//
+// 分數 = Lab 色差（基礎） + undertone 方向懲罰項（候選色的 a*/b* 比值，
+// 算法跟 estimateUndertone 一致，跟膚色的冷暖方向差越多分數越差）
+var UNDERTONE_WEIGHT = 30;
+var SHORTLIST_SIZE = 2;
+function rankColorsByUndertone(rgb, undertone, candidates) {
+    var targetLab = rgbToLab(rgb.r, rgb.g, rgb.b);
+    var targetRatio = targetLab.b !== 0 ? targetLab.a / targetLab.b : 0;
+    var scored = candidates.map(function(c) {
+        var cRgb = hexToRgb(c.color);
+        var cLab = rgbToLab(cRgb.r, cRgb.g, cRgb.b);
+        var cRatio = cLab.b !== 0 ? cLab.a / cLab.b : 0;
+        var colorDist = labDistance(targetLab, cLab);
+        var undertonePenalty = Math.abs(cRatio - targetRatio) * UNDERTONE_WEIGHT;
+        return { item: c, score: colorDist + undertonePenalty };
+    });
+    scored.sort(function(a, b) { return a.score - b.score; });
+    return scored.map(function(s) { return s.item; });
+}
+
 function estimateFaceShape(lm) {
     var faceWidth      = dist(lm[234], lm[454]);
     var faceLength     = dist(lm[10],  lm[152]);
@@ -222,14 +246,25 @@ function estimateFaceShape(lm) {
     return '圓形臉';
 }
 
-// 後端連不上時的離線備援建議（依冷暖調給一組合理的色號）
-function pickFallbackRecommendation(undertone) {
-    var map = {
-        '暖': { lip: 'l3', eye: 'e1' },
-        '冷': { lip: 'l4', eye: 'e3' },
-        '中性': { lip: 'l3', eye: 'e2' }
-    };
-    return map[undertone] || map['中性'];
+// 防止單一使用者（同一瀏覽器）重複亂按耗光 Gemini 免費額度；
+// 存在 localStorage，只防君子不防小人（清瀏覽器資料就能繞過），
+// 但這裡的目的是擋「不小心一直按」，不是防駭客，這樣就夠用
+var MAX_ANALYSES_PER_USER = 8;
+var ANALYSIS_COUNT_KEY = 'aiAnalysisCount';
+
+function getAnalysisCount() {
+    return parseInt(localStorage.getItem(ANALYSIS_COUNT_KEY) || '0', 10);
+}
+
+function incrementAnalysisCount() {
+    var next = getAnalysisCount() + 1;
+    localStorage.setItem(ANALYSIS_COUNT_KEY, String(next));
+    return next;
+}
+
+function updateAnalyzeBtnRemaining() {
+    var remaining = Math.max(0, MAX_ANALYSES_PER_USER - getAnalysisCount());
+    analyzeBtn.title = remaining > 0 ? ('還可以體驗 ' + remaining + ' 次 AI 分析') : '本次體驗次數已用完';
 }
 
 async function performAIAnalysis() {
@@ -238,19 +273,18 @@ async function performAIAnalysis() {
         aiText.innerText = "請先讓臉部完整進入畫面，再重試一次。";
         return;
     }
+    if (getAnalysisCount() >= MAX_ANALYSES_PER_USER) {
+        aiPanel.classList.remove('hidden');
+        aiText.innerText = "本次體驗次數已用完，感謝您的參與！";
+        return;
+    }
+    incrementAnalysisCount();
+    updateAnalyzeBtnRemaining();
     try {
         analyzeBtn.disabled = true;
         scanBar.style.display = 'block';
         aiPanel.classList.remove('hidden');
         aiText.innerText = "智慧分析推薦中，請稍候...";
-
-        // 手機前鏡頭沒有實體補光燈，膚色取樣又對環境光源角度/色溫很敏感。
-        // 用整個螢幕閃白＋拉滿亮度模擬前鏡頭自拍常見的「螢幕補光」，
-        // 讓每次分析的光源條件盡量一致，減少燈光/角度造成的誤差。
-        flashOverlay.classList.add('flash-on');
-        // 先等一下讓鏡頭的自動曝光/白平衡跟著新的亮度重新收斂，
-        // 不然一開燈就馬上取樣，抓到的還是「還沒適應閃光」的過渡畫面
-        await new Promise(function(r) { setTimeout(r, 400); });
 
         // 連續取樣多個影格再平均，避免自動曝光/白平衡或臉部微動造成單一瞬間誤判
         var skinSamples = [];
@@ -262,17 +296,21 @@ async function performAIAnalysis() {
             }
             await new Promise(function(r) { setTimeout(r, 120); });
         }
-        flashOverlay.classList.remove('flash-on');
         if (skinSamples.length === 0) throw new Error("偵測不到臉部，請重新對準鏡頭");
 
         var skinRgb     = averageRgb(skinSamples);
         var matchedBase = matchBaseColor(skinRgb);
         var undertone    = estimateUndertone(skinRgb);
         var faceShape    = mostFrequent(shapeSamples);
-        var skinToneHex = '#' + [skinRgb.r, skinRgb.g, skinRgb.b].map(function(v) { return v.toString(16).padStart(2, '0'); }).join('');
 
-        var lipList = lipColors.map(function(l) { return { id: l.id, name: l.name }; });
-        var eyeList = eyeColors.map(function(l) { return { id: l.id, name: l.name }; });
+        // 本地公式先排除明顯不搭的選項，只留下分數最好的前 SHORTLIST_SIZE 名，
+        // 「哪個看起來最有氣色感」的最終判斷交給 Gemini（見下方 fetch），
+        // 候選第一名同時當作 Gemini 連不上時的本地備援
+        var lipShortlist = rankColorsByUndertone(skinRgb, undertone, lipColors).slice(0, SHORTLIST_SIZE);
+        var eyeShortlist = rankColorsByUndertone(skinRgb, undertone, eyeColors).slice(0, SHORTLIST_SIZE);
+        var rLip = lipShortlist[0];
+        var rEye = eyeShortlist[0];
+        var rBase = matchedBase;
 
         var finalData = null;
         try {
@@ -280,29 +318,28 @@ async function performAIAnalysis() {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    skinToneHex: skinToneHex,
                     matchedBaseName: matchedBase.name,
+                    lipCandidates: lipShortlist.map(function(l) { return { id: l.id, name: l.name, color: l.color }; }),
+                    eyeCandidates: eyeShortlist.map(function(l) { return { id: l.id, name: l.name, color: l.color }; }),
                     undertone: undertone,
-                    faceShape: faceShape,
-                    lipList: lipList,
-                    eyeList: eyeList
+                    faceShape: faceShape
                 })
             });
             if (response.ok) { finalData = await response.json(); }
         } catch (netErr) {
-            finalData = null; // 後端未啟動或連不上，改用本地備援建議
+            finalData = null; // 後端未啟動或連不上，改用本地備援（排名第一名 + 預設文案）
         }
 
-        var rLip, rEye;
-        if (finalData && finalData.recommended_lip_id && finalData.recommended_eye_id) {
-            rLip = lipColors.find(function(l) { return l.id === finalData.recommended_lip_id; }) || lipColors[0];
-            rEye = eyeColors.find(function(l) { return l.id === finalData.recommended_eye_id; }) || eyeColors[0];
-        } else {
-            var fb = pickFallbackRecommendation(undertone);
-            rLip = lipColors.find(function(l) { return l.id === fb.lip; }) || lipColors[0];
-            rEye = eyeColors.find(function(l) { return l.id === fb.eye; }) || eyeColors[0];
+        // Gemini 的選擇必須落在本地已篩選過的候選名單內才採用，
+        // 避免它憑空回傳一個不在候選裡的 id；驗證失敗就維持本地排名第一名
+        if (finalData && finalData.recommended_lip_id) {
+            var pickedLip = lipShortlist.find(function(l) { return l.id === finalData.recommended_lip_id; });
+            if (pickedLip) rLip = pickedLip;
         }
-        var rBase = matchedBase;
+        if (finalData && finalData.recommended_eye_id) {
+            var pickedEye = eyeShortlist.find(function(l) { return l.id === finalData.recommended_eye_id; });
+            if (pickedEye) rEye = pickedEye;
+        }
 
         activeLipColor = rLip.color; activeLipId = rLip.id;
         activeEyeColor = rEye.color; activeEyeId = rEye.id;
@@ -317,13 +354,14 @@ async function performAIAnalysis() {
     } catch(error) {
         aiText.innerText = "分析失敗：" + error.message;
     } finally {
-        flashOverlay.classList.remove('flash-on'); // 保險：中途出錯也要確保燈會關掉
         scanBar.style.display = 'none';
-        analyzeBtn.disabled = false;
+        analyzeBtn.disabled = getAnalysisCount() >= MAX_ANALYSES_PER_USER;
     }
 }
 
 analyzeBtn.addEventListener('click', performAIAnalysis);
+updateAnalyzeBtnRemaining();
+analyzeBtn.disabled = getAnalysisCount() >= MAX_ANALYSES_PER_USER;
 
 function setLipColor(item)  { if (activeLipId  === item.id) { activeLipColor  = null; activeLipId  = null; } else { activeLipColor  = item.color; activeLipId  = item.id; } refreshAllSwatches(); }
 function setEyeColor(item)  { if (activeEyeId  === item.id) { activeEyeColor  = null; activeEyeId  = null; } else { activeEyeColor  = item.color; activeEyeId  = item.id; } refreshAllSwatches(); }

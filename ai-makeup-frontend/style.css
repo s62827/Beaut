@@ -16,11 +16,3 @@ body { font-family: 'Noto Sans TC', sans-serif; touch-action: manipulation; back
 .scan-line { position: absolute; top: 0; left: 0; width: 100%; height: 2px; background: linear-gradient(90deg, transparent, #1a1a1a, transparent); box-shadow: 0 0 15px #1a1a1a; animation: scan 2s linear infinite; display: none; }
 @keyframes scan { 0% { top: 0; } 100% { top: 100%; } }
 #loading-overlay { transition: opacity 0.5s ease; }
-/* AI 分析取樣時當「螢幕補光燈」用：手機沒有前鏡頭實體閃光燈，業界常見做法是
-   把整個螢幕閃成白色、拉滿亮度來對臉打光，蓋滿全螢幕（不只相機預覽框）才能
-   打出足夠亮度，減少環境光源角度/色溫不一造成的膚色取樣誤差 */
-#flash-overlay {
-    position: fixed; inset: 0; background: #fff; z-index: 9999;
-    opacity: 0; pointer-events: none; transition: opacity 0.15s ease;
-}
-#flash-overlay.flash-on { opacity: 1; }
