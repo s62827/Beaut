@@ -13,11 +13,11 @@
 </head>
 <body class="text-[#8C8B85]">
 
-<div class="max-w-md mx-auto min-h-screen flex flex-col bg-[#F7F6F3] relative">
+<div id="app-shell" class="max-w-md mx-auto min-h-screen flex flex-col bg-[#F7F6F3] relative">
 
     <div id="start-screen" class="absolute inset-0 flex flex-col items-center p-8 pt-16 pb-10 text-center transition-opacity duration-700">
-        <p class="eyebrow text-[10px] font-medium text-[#8C8B85]">AI BEAUTY</p>
-        <h2 class="text-[#26251F] text-[17px] font-medium mt-3">開啟鏡頭並開始試妝</h2>
+        <p id="onboarding-eyebrow" class="eyebrow text-[10px] font-medium text-[#8C8B85]">AI BEAUTY</p>
+        <h2 id="onboarding-heading" class="text-[#26251F] text-[17px] font-medium mt-3">開啟鏡頭並開始試妝</h2>
 
         <div class="viewfinder mx-auto mt-14 flex items-center justify-center">
             <span class="vf-corner tl"></span>
@@ -30,7 +30,7 @@
             </svg>
         </div>
 
-        <div class="mt-14 w-full text-left space-y-4">
+        <div id="onboarding-guidance" class="mt-14 w-full text-left space-y-4">
             <div class="flex items-center gap-3">
                 <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#5F7A5E" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="flex-shrink-0">
                     <circle cx="12" cy="12" r="4"/>
@@ -54,10 +54,10 @@
         </div>
 
         <button id="init-btn" class="btn-primary text-white w-full py-[13px] rounded-[10px] text-[13.5px] font-medium mb-3 mt-10">開啟鏡頭</button>
-        <p class="text-[#8C8B85] text-[10px]">點擊即表示允許瀏覽器存取攝影機</p>
+        <p id="onboarding-helper" class="text-[#8C8B85] text-[10px]">點擊即表示允許瀏覽器存取攝影機</p>
     </div>
 
-    <header class="p-5 text-center bg-[#F7F6F3]">
+    <header id="app-header" class="p-5 text-center bg-[#F7F6F3]">
         <h1 class="eyebrow text-[11px] font-medium text-[#8C8B85]">AI Beauty Try-On Plugin</h1>
         <div class="h-px w-8 bg-[#E7E5DE] mx-auto mt-2"></div>
         <p class="eyebrow text-[10px] text-[#8C8B85] mt-2 font-medium">Smart Analysis System</p>
@@ -102,48 +102,50 @@
             </div>
         </div>
 
-        <div id="ai-result-panel" class="hidden mt-6 bg-white rounded-xl border border-[#E7E5DE] overflow-hidden">
-            <button id="ai-toggle-btn" type="button" aria-expanded="true" aria-controls="ai-detail-wrap" class="w-full flex items-start p-4 text-left">
-                <div class="p-2 bg-[#F7F6F3] rounded-lg mr-3 flex-shrink-0">
-                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-[#5F7A5E]" viewBox="0 0 20 20" fill="currentColor">
-                        <path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clip-rule="evenodd" />
-                    </svg>
-                </div>
-                <div class="flex-grow min-w-0">
-                    <div class="flex items-center justify-between">
-                        <h4 class="text-xs font-medium text-[#26251F]">AI 智能分析報告</h4>
-                        <svg id="ai-toggle-chevron" class="h-3 w-3 text-[#8C8B85] flex-shrink-0 ml-2 transition-transform duration-200" viewBox="0 0 20 20" fill="currentColor">
-                            <path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 10.94l3.71-3.71a.75.75 0 111.06 1.06l-4.24 4.24a.75.75 0 01-1.06 0L5.21 8.29a.75.75 0 01.02-1.08z" clip-rule="evenodd" />
+        <div id="sidebar-panel">
+            <div id="ai-result-panel" class="hidden mt-6 bg-white rounded-xl border border-[#E7E5DE] overflow-hidden">
+                <button id="ai-toggle-btn" type="button" aria-expanded="true" aria-controls="ai-detail-wrap" class="w-full flex items-start p-4 text-left">
+                    <div class="p-2 bg-[#F7F6F3] rounded-lg mr-3 flex-shrink-0">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-[#5F7A5E]" viewBox="0 0 20 20" fill="currentColor">
+                            <path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clip-rule="evenodd" />
                         </svg>
                     </div>
-                    <p id="ai-summary-text" class="text-[10px] text-[#26251F] font-semibold mt-1"></p>
+                    <div class="flex-grow min-w-0">
+                        <div class="flex items-center justify-between">
+                            <h4 class="text-xs font-medium text-[#26251F]">AI 智能分析報告</h4>
+                            <svg id="ai-toggle-chevron" class="h-3 w-3 text-[#8C8B85] flex-shrink-0 ml-2 transition-transform duration-200" viewBox="0 0 20 20" fill="currentColor">
+                                <path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 10.94l3.71-3.71a.75.75 0 111.06 1.06l-4.24 4.24a.75.75 0 01-1.06 0L5.21 8.29a.75.75 0 01.02-1.08z" clip-rule="evenodd" />
+                            </svg>
+                        </div>
+                        <p id="ai-summary-text" class="text-[10px] text-[#26251F] font-semibold mt-1"></p>
+                    </div>
+                </button>
+                <div id="ai-detail-wrap" class="px-4 pb-4 pl-11">
+                    <p id="ai-analysis-text" class="text-[10px] text-[#8C8B85] leading-relaxed">正在解析...</p>
                 </div>
-            </button>
-            <div id="ai-detail-wrap" class="px-4 pb-4 pl-11">
-                <p id="ai-analysis-text" class="text-[10px] text-[#8C8B85] leading-relaxed">正在解析...</p>
             </div>
-        </div>
 
-        <div class="mt-6">
-            <div class="flex space-x-5 mb-5 text-[#8C8B85] text-[10px] tracking-widest overflow-x-auto no-scrollbar border-b border-[#E7E5DE]">
-                <button onclick="changeUIMode('lip')" id="tab-lip" class="pb-2 active-tab whitespace-nowrap uppercase">唇妝</button>
-                <button onclick="changeUIMode('eye')" id="tab-eye" class="pb-2 whitespace-nowrap uppercase">眼妝</button>
-                <button onclick="changeUIMode('base')" id="tab-base" class="pb-2 whitespace-nowrap uppercase">底妝</button>
-            </div>
-            <div class="min-h-[140px]">
-                <div id="lip-panel" class="block">
-                    <div class="swatch-scroll-wrap">
-                        <div class="flex space-x-4 overflow-x-auto pb-4 no-scrollbar" id="lip-selector" style="flex-wrap:nowrap; min-width:0;"></div>
-                    </div>
+            <div class="mt-6">
+                <div class="flex space-x-5 mb-5 text-[#8C8B85] text-[10px] tracking-widest overflow-x-auto no-scrollbar border-b border-[#E7E5DE]">
+                    <button onclick="changeUIMode('lip')" id="tab-lip" class="pb-2 active-tab whitespace-nowrap uppercase">唇妝</button>
+                    <button onclick="changeUIMode('eye')" id="tab-eye" class="pb-2 whitespace-nowrap uppercase">眼妝</button>
+                    <button onclick="changeUIMode('base')" id="tab-base" class="pb-2 whitespace-nowrap uppercase">底妝</button>
                 </div>
-                <div id="eye-panel" class="hidden">
-                    <div class="swatch-scroll-wrap">
-                        <div class="flex space-x-4 overflow-x-auto pb-4 no-scrollbar" id="eye-selector" style="flex-wrap:nowrap; min-width:0;"></div>
+                <div class="min-h-[140px]">
+                    <div id="lip-panel" class="block">
+                        <div class="swatch-scroll-wrap">
+                            <div class="flex space-x-4 overflow-x-auto pb-4 no-scrollbar" id="lip-selector" style="flex-wrap:nowrap; min-width:0;"></div>
+                        </div>
                     </div>
-                </div>
-                <div id="base-panel" class="hidden">
-                    <div class="swatch-scroll-wrap">
-                        <div class="flex space-x-4 overflow-x-auto pb-4 no-scrollbar" id="base-selector" style="flex-wrap:nowrap; min-width:0;"></div>
+                    <div id="eye-panel" class="hidden">
+                        <div class="swatch-scroll-wrap">
+                            <div class="flex space-x-4 overflow-x-auto pb-4 no-scrollbar" id="eye-selector" style="flex-wrap:nowrap; min-width:0;"></div>
+                        </div>
+                    </div>
+                    <div id="base-panel" class="hidden">
+                        <div class="swatch-scroll-wrap">
+                            <div class="flex space-x-4 overflow-x-auto pb-4 no-scrollbar" id="base-selector" style="flex-wrap:nowrap; min-width:0;"></div>
+                        </div>
                     </div>
                 </div>
             </div>
