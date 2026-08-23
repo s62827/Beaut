@@ -786,25 +786,43 @@ function buildWeightMap(lm, W, H, b, fw, baseItem) {
 
         // 幾何排除區。逐像素的膚色判別其實已經會擋掉眼睛/眉毛/嘴唇，但那是
         // 「軟」的判斷，遇到反光的眼白或很淡的眉毛可能漏掉；這幾塊是硬保證。
-        var mask = getScratchCanvas('base-exclusion-mask', b.w, b.h);
-        var maskCtx = mask.getContext('2d');
-        resetCtx(maskCtx);
-        maskCtx.clearRect(0, 0, b.w, b.h);
+        //
+        // 眼睛跟眉毛/嘴唇分兩個遮罩、兩種強度：眼球（鞏膜/虹膜）無論如何都不能
+        // 被上妝，維持 100% 硬挖空；眉毛/嘴唇則只挖到剩 EXCLUSION_STRENGTH——
+        // 真實化妝手法裡粉底本來就會薄薄蓋過眉毛跟嘴唇一層，才在上面疊眼影/唇膏，
+        // 不是完全跳過不上妝。留一點底妝效果，能讓挖空區跟旁邊被大幅中性化的皮膚
+        // 之間的交界不再是「有/無」的硬切，減少看起來像挖了一個洞的觀感（原始
+        // 像素跟中性化後的膚色色差在手機鏡頭上特別明顯）
+        var eyeMask = getScratchCanvas('base-exclusion-eye', b.w, b.h);
+        var eyeMaskCtx = eyeMask.getContext('2d');
+        resetCtx(eyeMaskCtx);
+        eyeMaskCtx.clearRect(0, 0, b.w, b.h);
         var maskRgb = { r: 255, g: 255, b: 255 };
         [LEFT_EYE_REGION, RIGHT_EYE_REGION].forEach(function(region) {
-            fillSoft(maskCtx, toLocalPts(region.map(function(i){ return lm[i]; }), b, W, H), b.w, b.h, maskRgb,
+            fillSoft(eyeMaskCtx, toLocalPts(region.map(function(i){ return lm[i]; }), b, W, H), b.w, b.h, maskRgb,
                      fw * FEATHER.eyeMask.width, FEATHER.eyeMask.spread);
         });
-        [LEFT_EYEBROW, RIGHT_EYEBROW].forEach(function(region) {
-            fillSoft(maskCtx, toLocalPts(region.map(function(i){ return lm[i]; }), b, W, H), b.w, b.h, maskRgb,
-                     fw * FEATHER.browMask.width, FEATHER.browMask.spread);
-        });
-        fillSoft(maskCtx, toLocalPts(LIP_OUTLINE.map(function(i){ return lm[i]; }), b, W, H), b.w, b.h, maskRgb,
-                 fw * FEATHER.lipMask.width, FEATHER.lipMask.spread);
-
         faceCtx.save();
         faceCtx.globalCompositeOperation = 'destination-out';
-        faceCtx.drawImage(mask, 0, 0);
+        faceCtx.drawImage(eyeMask, 0, 0);
+        faceCtx.restore();
+
+        var softMask = getScratchCanvas('base-exclusion-soft', b.w, b.h);
+        var softMaskCtx = softMask.getContext('2d');
+        resetCtx(softMaskCtx);
+        softMaskCtx.clearRect(0, 0, b.w, b.h);
+        [LEFT_EYEBROW, RIGHT_EYEBROW].forEach(function(region) {
+            fillSoft(softMaskCtx, toLocalPts(region.map(function(i){ return lm[i]; }), b, W, H), b.w, b.h, maskRgb,
+                     fw * FEATHER.browMask.width, FEATHER.browMask.spread);
+        });
+        fillSoft(softMaskCtx, toLocalPts(LIP_OUTLINE.map(function(i){ return lm[i]; }), b, W, H), b.w, b.h, maskRgb,
+                 fw * FEATHER.lipMask.width, FEATHER.lipMask.spread);
+
+        var EXCLUSION_STRENGTH = 0.65;
+        faceCtx.save();
+        faceCtx.globalCompositeOperation = 'destination-out';
+        faceCtx.globalAlpha = EXCLUSION_STRENGTH;
+        faceCtx.drawImage(softMask, 0, 0);
         faceCtx.restore();
 
         pctx.globalCompositeOperation = 'lighter';
@@ -901,6 +919,11 @@ function sampleRef(data, bx, by, bw, bh, W, H, points) {
 var SKIN_CHROMA_TOL = 38;
 // 比參考膚色暗到這個比例以下的一律不算皮膚（頭髮、眉毛、瞳孔、鼻孔、眼線）
 var SKIN_DARK_CUT = 0.55, SKIN_DARK_FULL = 0.82;
+// 比參考膚色亮到這個比例以上：反光/過曝的皮膚高光（額頭、鼻樑常見，手機鏡頭
+// 尤其明顯）。這種像素的色度會被沖淡趨近白色，色度距離測試會誤判成「不是皮膚」
+// 而整塊跳過上妝，在額頭上開一個亮斑形狀的洞。這裡改用亮度直接判定：夠亮就
+// 不管色度測試的結果，直接當皮膚處理
+var SKIN_BRIGHT_RAMP = 1.25, SKIN_BRIGHT_FULL = 1.7;
 
 // ---------- kernel ----------
 //
@@ -913,6 +936,7 @@ var SKIN_DARK_CUT = 0.55, SKIN_DARK_FULL = 0.82;
 function compositePixels(src, wmap, n, skinRef, mkBase) {
     var invSkinTol = 1 / SKIN_CHROMA_TOL;
     var invDarkRamp = 1 / (SKIN_DARK_FULL - SKIN_DARK_CUT);
+    var invBrightRamp = 1 / (SKIN_BRIGHT_FULL - SKIN_BRIGHT_RAMP);
     var refY = Math.max(1, skinRef.y);
 
     for (var i = 0; i < n; i++) {
@@ -935,6 +959,10 @@ function compositePixels(src, wmap, n, skinRef, mkBase) {
         var yr = yv / refY;
         if (yr < SKIN_DARK_CUT) skin = 0;
         else if (yr < SKIN_DARK_FULL) skin *= (yr - SKIN_DARK_CUT) * invDarkRamp;
+        else if (yr > SKIN_BRIGHT_RAMP) {
+            var brightT = yr >= SKIN_BRIGHT_FULL ? 1 : (yr - SKIN_BRIGHT_RAMP) * invBrightRamp;
+            skin = skin + (1 - skin) * brightT;
+        }
 
         var w = (wB * 0.00392156862745098) * skin;
         if (w > 0.002) {
