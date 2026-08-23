@@ -11,8 +11,28 @@ var analyzeBtn     = document.getElementById('ai-analyze-btn');
 var scanBar        = document.getElementById('scan-bar');
 var aiPanel        = document.getElementById('ai-result-panel');
 var aiText         = document.getElementById('ai-analysis-text');
+var aiSummaryText  = document.getElementById('ai-summary-text');
+var aiToggleBtn    = document.getElementById('ai-toggle-btn');
+var aiDetailWrap   = document.getElementById('ai-detail-wrap');
+var aiToggleChevron = document.getElementById('ai-toggle-chevron');
 var undertoneBadge = document.getElementById('undertone-badge');
 var undertoneLabel = document.getElementById('undertone-label');
+
+// AI 分析報告改成可收闔：預設展開，點標題列切換收合/展開
+if (aiToggleBtn) {
+    aiToggleBtn.addEventListener('click', function() {
+        var collapsed = aiDetailWrap.classList.toggle('hidden');
+        aiToggleBtn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+        aiToggleChevron.style.transform = collapsed ? 'rotate(-90deg)' : 'rotate(0deg)';
+    });
+}
+
+// 每次重新分析時，強制回到展開狀態，避免使用者上次收合後看不到新結果
+function expandAiDetail() {
+    aiDetailWrap.classList.remove('hidden');
+    aiToggleBtn.setAttribute('aria-expanded', 'true');
+    aiToggleChevron.style.transform = 'rotate(0deg)';
+}
 
 // 後端代理位址：預設打「目前這個網頁的來源」+ /api/analyze（同源部署時就不用改）
 // 如果前後端不同網域，可在頁面載入前設定 window.AI_BACKEND_URL 覆蓋
@@ -447,11 +467,15 @@ function updateAnalyzeBtnRemaining() {
 async function performAIAnalysis() {
     if (!lastLandmarks) {
         aiPanel.classList.remove('hidden');
+        expandAiDetail();
+        aiSummaryText.innerText = "";
         aiText.innerText = "請先讓臉部完整進入畫面，再重試一次。";
         return;
     }
     if (getAnalysisCount() >= MAX_ANALYSES_PER_USER) {
         aiPanel.classList.remove('hidden');
+        expandAiDetail();
+        aiSummaryText.innerText = "";
         aiText.innerText = "本次體驗次數已用完，感謝您的參與！";
         return;
     }
@@ -461,6 +485,8 @@ async function performAIAnalysis() {
         analyzeBtn.disabled = true;
         scanBar.style.display = 'block';
         aiPanel.classList.remove('hidden');
+        expandAiDetail();
+        aiSummaryText.innerText = "";
         aiText.innerText = "智慧分析推薦中，請稍候...";
 
         // 連續取樣多個影格再平均，避免自動曝光/白平衡或臉部微動造成單一瞬間誤判
@@ -527,12 +553,14 @@ async function performAIAnalysis() {
             ? finalData.advice
             : "已根據您的膚色與臉型比例，為您配對最接近的色號（目前為離線建議，AI 文案伺服器未連線）。";
 
-        aiText.innerHTML = "<strong>膚色：" + matchedBase.name + "（" + undertone + "調）</strong> | " + faceShape + "<br>" + advice + "<br><span style='color:#1a1a1a;font-weight:700'>唇：" + rLip.name + " / 眼：" + rEye.name + " / 底：" + rBase.name + "</span>";
+        aiSummaryText.innerText = "膚色：" + matchedBase.name + "（" + undertone + "調） | " + faceShape;
+        aiText.innerHTML = advice + "<br><span style='color:#1a1a1a;font-weight:700'>唇：" + rLip.name + " / 眼：" + rEye.name + " / 底：" + rBase.name + "</span>";
 
         undertoneLabel.textContent = undertone + '調 · ' + matchedBase.name;
         undertoneBadge.classList.remove('hidden');
         undertoneBadge.classList.add('flex');
     } catch(error) {
+        aiSummaryText.innerText = "";
         aiText.innerText = "分析失敗：" + error.message;
     } finally {
         scanBar.style.display = 'none';

@@ -59,7 +59,8 @@ app.post('/api/analyze', analyzeLimiter, async (req, res) => {
     }
 
     const prompt =
-        'You are a professional, trend-aware makeup consultant. A user\'s face has been measured locally (trust this data): ' +
+        'You are a professional, trend-aware makeup consultant writing a short personalized skin analysis for a user. ' +
+        'A user\'s face has been measured locally (trust this data): ' +
         'foundation match: ' + matchedBaseName + ', undertone: ' + undertone + ', face shape: ' + faceShape + '. ' +
         'These lip color candidates were already pre-filtered by color-distance math to exclude anything that would clash with the skin tone ' +
         '(do not reject them, do not add new options): ' + JSON.stringify(lipCandidates) + '. ' +
@@ -68,9 +69,12 @@ app.post('/api/analyze', analyzeLimiter, async (req, res) => {
         'not necessarily the one numerically closest to the skin tone. A deliberate, tasteful contrast against the skin tone is encouraged ' +
         'when it makes the look more vivid and memorable. Consider general mainstream makeup aesthetic tendencies when choosing. ' +
         'Return ONLY JSON with keys: recommended_lip_id, recommended_eye_id, advice. ' +
-        'advice must be a short, friendly zh-TW sentence (under 80 characters), written the way a real human makeup consultant would talk ' +
-        '(e.g. "這個顏色能讓氣色更好、更顯白"), and may mention what overall style vibe the look leans toward (e.g. 日系日常、韓系、歐美濃郁) if relevant. ' +
-        'Do not explain using numeric color differences. No markdown, no extra text.';
+        'advice must be a zh-TW paragraph of about 120-200 characters, written the way a real human makeup consultant would talk to the client ' +
+        'face-to-face (warm, specific, no bullet points, no markdown). It must cover, in flowing sentences (not labeled sections): ' +
+        '(1) 這位使用者屬於哪個色系／色調的膚色（根據 undertone 與 foundation match 說明這個色系通常的特質，例如冷調適合的顏色方向、容易顯白或黯沉的狀況）；' +
+        '(2) 這個臉型（' + faceShape + '）的輪廓特徵，以及化妝時可以如何利用色彩或修容技巧來呼應這個臉型的優勢；' +
+        '(3) 承接以上兩點，說明為什麼選出的唇色和眼影特別適合這位使用者，並可提及整體風格走向（例如日系日常、韓系、歐美濃郁）。' +
+        'Do not explain using numeric color differences. No markdown, no extra text, no line breaks.';
 
     try {
         const response = await fetch(
@@ -84,7 +88,7 @@ app.post('/api/analyze', analyzeLimiter, async (req, res) => {
                         // 溫度調低：同樣的輸入應該得到語氣/內容相近的文案，
                         // 只保留一點點變化讓建議文字不會每次一字不差
                         temperature: 0.15,
-                        maxOutputTokens: 500,
+                        maxOutputTokens: 700,
                         // 這是簡單的結構化輸出任務，不需要延伸思考；
                         // 關掉思考可避免 token 額度被思考過程吃光導致回應被截斷
                         thinkingConfig: { thinkingBudget: 0 }
