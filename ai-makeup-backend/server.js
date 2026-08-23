@@ -74,6 +74,7 @@ app.post('/api/analyze', analyzeLimiter, async (req, res) => {
         '(1) 這位使用者屬於哪個色系／色調的膚色（根據 undertone 與 foundation match 說明這個色系通常的特質，例如冷調適合的顏色方向、容易顯白或黯沉的狀況）；' +
         '(2) 這個臉型（' + faceShape + '）的輪廓特徵，以及化妝時可以如何利用色彩或修容技巧來呼應這個臉型的優勢；' +
         '(3) 承接以上兩點，說明為什麼選出的唇色和眼影特別適合這位使用者，並可提及整體風格走向（例如日系日常、韓系、歐美濃郁）。' +
+        'Do not start with any address/greeting term (e.g. 親愛的、您好、Hi) — begin directly with the skin tone analysis. ' +
         'Do not explain using numeric color differences. No markdown, no extra text, no line breaks.';
 
     try {
