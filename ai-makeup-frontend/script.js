@@ -1208,10 +1208,29 @@ compareBtn.addEventListener('mouseup',    function(){ showMakeup = true; });
 compareBtn.addEventListener('touchstart', function(e){ e.preventDefault(); showMakeup = false; });
 compareBtn.addEventListener('touchend',   function(){ showMakeup = true; });
 
-saveBtn.addEventListener('click', function(){
+saveBtn.addEventListener('click', async function(){
+    var filename = 'ai-makeup-' + Date.now() + '.png';
+    var dataUrl = canvasElement.toDataURL('image/png');
+
+    // 手機瀏覽器（尤其 iOS Safari）大多不支援 <a download> 存圖，點了會直接開新分頁
+    // 顯示圖片而不是存進相簿，使用者常常因此找不到檔案。改用原生分享面板，
+    // 讓使用者直接選「儲存影像」存進相簿，這是行動裝置上唯一穩定可靠的做法。
+    if (navigator.canShare) {
+        try {
+            var blob = await (await fetch(dataUrl)).blob();
+            var file = new File([blob], filename, { type: 'image/png' });
+            if (navigator.canShare({ files: [file] })) {
+                await navigator.share({ files: [file], title: 'AI 試妝結果' });
+                return;
+            }
+        } catch (err) {
+            if (err && err.name === 'AbortError') return; // 使用者自己取消分享，不需要 fallback
+        }
+    }
+
     var link = document.createElement('a');
-    link.download = 'ai-makeup-' + Date.now() + '.png';
-    link.href = canvasElement.toDataURL('image/png');
+    link.download = filename;
+    link.href = dataUrl;
     link.click();
 });
 buildSwatch('lip-selector',  'lip-swatch',  lipColors,  setLipColor);
