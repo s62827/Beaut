@@ -1173,9 +1173,9 @@ function buildSwatch(containerId, cssClass, items, clickFn) {
         el.dataset.id = item.id;
         el.onclick    = function(){ clickFn(item); };
         el.innerHTML  =
-            '<div class="w-14 h-14 rounded-full border border-gray-200 shadow-sm mb-2 swatch-circle mx-auto" style="background:' + item.color + '"></div>' +
-            '<p class="text-[9px] font-bold text-gray-700 leading-tight line-clamp-2">' + item.name + '</p>' +
-            '<p class="text-[8px] text-gray-400 leading-tight line-clamp-1">' + item.subtitle + '</p>';
+            '<div class="w-14 h-14 rounded-full border border-[#E7E5DE] mb-2 swatch-circle mx-auto" style="background:' + item.color + '"></div>' +
+            '<p class="text-[9px] font-medium text-[#26251F] leading-tight line-clamp-2">' + item.name + '</p>' +
+            '<p class="text-[8px] text-[#8C8B85] leading-tight line-clamp-1">' + item.subtitle + '</p>';
         container.appendChild(el);
     });
 }
