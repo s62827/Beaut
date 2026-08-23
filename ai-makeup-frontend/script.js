@@ -6,16 +6,18 @@ var startScreen    = document.getElementById('start-screen');
 var appContent     = document.getElementById('app-content');
 var initBtn        = document.getElementById('init-btn');
 var compareBtn     = document.getElementById('compare-btn');
+var saveBtn        = document.getElementById('save-btn');
 var analyzeBtn     = document.getElementById('ai-analyze-btn');
 var scanBar        = document.getElementById('scan-bar');
 var aiPanel        = document.getElementById('ai-result-panel');
 var aiText         = document.getElementById('ai-analysis-text');
+var undertoneBadge = document.getElementById('undertone-badge');
+var undertoneLabel = document.getElementById('undertone-label');
 
 // 後端代理位址：預設打「目前這個網頁的來源」+ /api/analyze（同源部署時就不用改）
 // 如果前後端不同網域，可在頁面載入前設定 window.AI_BACKEND_URL 覆蓋
 var BACKEND_URL = window.AI_BACKEND_URL || (window.location.origin + "/api/analyze");
 var showMakeup = true;
-var showGuides = false;
 var lastLandmarks = null;
 // 渲染解析度。原本想比照鏡頭原生解析度做自動升降級（640/800/960），但那需要
 // 鏡頭同步請求到 960x720，而 MediaPipe 每一幀都要處理那張更大的影格——這個成本
@@ -526,6 +528,10 @@ async function performAIAnalysis() {
             : "已根據您的膚色與臉型比例，為您配對最接近的色號（目前為離線建議，AI 文案伺服器未連線）。";
 
         aiText.innerHTML = "<strong>膚色：" + matchedBase.name + "（" + undertone + "調）</strong> | " + faceShape + "<br>" + advice + "<br><span style='color:#1a1a1a;font-weight:700'>唇：" + rLip.name + " / 眼：" + rEye.name + " / 底：" + rBase.name + "</span>";
+
+        undertoneLabel.textContent = undertone + '調 · ' + matchedBase.name;
+        undertoneBadge.classList.remove('hidden');
+        undertoneBadge.classList.add('flex');
     } catch(error) {
         aiText.innerText = "分析失敗：" + error.message;
     } finally {
@@ -642,7 +648,6 @@ function onResults(results) {
             }
             if (activeEyeColor) drawEye(lm, W, H, activeEyeColor);
             if (activeLipColor) drawLips(lm, W, H, activeLipColor);
-            if (showGuides) drawProportionGuides(lm, W, H);
             canvasCtx.restore();
         }
     }
@@ -1127,16 +1132,6 @@ function drawLips(lm, W, H, item) {
     });
 }
 
-function drawProportionGuides(lm, W, H) {
-    canvasCtx.strokeStyle = '#1a1a1a'; canvasCtx.lineWidth = 0.8; canvasCtx.setLineDash([5,5]);
-    [lm[10].y, lm[168].y, lm[2].y, lm[152].y].forEach(function(y){
-        canvasCtx.beginPath();
-        canvasCtx.moveTo(W * 0.2, y * H);
-        canvasCtx.lineTo(W * 0.8, y * H);
-        canvasCtx.stroke();
-    });
-}
-
 initBtn.addEventListener('click', async function() {
     try { await navigator.mediaDevices.getUserMedia({ video: true }); }
     catch(e) { alert('請允許瀏覽器存取鏡頭，並重新整理頁面'); return; }
@@ -1184,8 +1179,13 @@ compareBtn.addEventListener('mousedown',  function(){ showMakeup = false; });
 compareBtn.addEventListener('mouseup',    function(){ showMakeup = true; });
 compareBtn.addEventListener('touchstart', function(e){ e.preventDefault(); showMakeup = false; });
 compareBtn.addEventListener('touchend',   function(){ showMakeup = true; });
-document.getElementById('guide-toggle').addEventListener('click', function(){ showGuides = !showGuides; });
 
+saveBtn.addEventListener('click', function(){
+    var link = document.createElement('a');
+    link.download = 'ai-makeup-' + Date.now() + '.png';
+    link.href = canvasElement.toDataURL('image/png');
+    link.click();
+});
 buildSwatch('lip-selector',  'lip-swatch',  lipColors,  setLipColor);
 buildSwatch('eye-selector',  'eye-swatch',  eyeColors,  setEyeColor);
 buildSwatch('base-selector', 'base-swatch', baseColors, setBaseColor);
