@@ -17,6 +17,10 @@ body { font-family: 'Noto Sans TC', sans-serif; touch-action: manipulation; back
 .scan-line { position: absolute; top: 0; left: 0; width: 100%; height: 2px; background: linear-gradient(90deg, transparent, #26251F, transparent); animation: scan 2s linear infinite; display: none; }
 @keyframes scan { 0% { top: 0; } 100% { top: 100%; } }
 #loading-overlay { transition: opacity 0.5s ease; }
+/* 次數用完或分析中時按鈕會被停用，原本外觀完全沒變，使用者以為按鈕壞了 */
+/* 對比按鈕要長按：關掉瀏覽器的觸控手勢與 iOS 長按選單，避免按住途中被打斷 */
+#compare-btn { touch-action: none; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+#ai-analyze-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 
 /* 對焦框：四角括號線條 */
 .viewfinder { position: relative; width: 130px; height: 130px; }

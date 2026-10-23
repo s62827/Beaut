@@ -427,11 +427,15 @@ function rankColorsByUndertone(rgb, undertone, candidates) {
     return scored.map(function(s) { return s.item; });
 }
 
-function estimateFaceShape(lm) {
-    var faceWidth      = dist(lm[234], lm[454]);
-    var faceLength     = dist(lm[10],  lm[152]);
-    var jawWidth        = dist(lm[172], lm[397]);
-    var foreheadWidth  = dist(lm[54],  lm[284]);
+// landmark 的 x 是除以畫面寬、y 是除以畫面高的正規化值，4:3 畫面上同樣長度
+// 的垂直距離會被放大 4/3 倍（直式畫面則反過來）。直接拿正規化座標算長寬比，
+// 臉長/臉寬會被高估到幾乎每個人都判成長形臉，所以一律先換回像素再量
+function estimateFaceShape(lm, w, h) {
+    function d(a, b) { return Math.hypot((a.x - b.x) * w, (a.y - b.y) * h); }
+    var faceWidth      = d(lm[234], lm[454]);
+    var faceLength     = d(lm[10],  lm[152]);
+    var jawWidth        = d(lm[172], lm[397]);
+    var foreheadWidth  = d(lm[54],  lm[284]);
     var lengthRatio    = faceLength / faceWidth;
     var jawRatio        = jawWidth / faceWidth;
     var foreheadRatio  = foreheadWidth / faceWidth;
@@ -459,9 +463,12 @@ function incrementAnalysisCount() {
     return next;
 }
 
+var analyzeLabel = document.getElementById('ai-analyze-label');
 function updateAnalyzeBtnRemaining() {
     var remaining = Math.max(0, MAX_ANALYSES_PER_USER - getAnalysisCount());
     analyzeBtn.title = remaining > 0 ? ('還可以體驗 ' + remaining + ' 次 AI 分析') : '本次體驗次數已用完';
+    // 用完時直接把按鈕文字換掉：title 只有滑鼠停留才看得到，手機上根本看不到
+    if (analyzeLabel) analyzeLabel.textContent = remaining > 0 ? 'AI 智慧分析推薦' : '體驗次數已用完';
 }
 
 async function performAIAnalysis() {
@@ -479,8 +486,6 @@ async function performAIAnalysis() {
         aiText.innerText = "本次體驗次數已用完，感謝您的參與！";
         return;
     }
-    incrementAnalysisCount();
-    updateAnalyzeBtnRemaining();
     try {
         analyzeBtn.disabled = true;
         scanBar.style.display = 'block';
@@ -495,7 +500,7 @@ async function performAIAnalysis() {
         for (var i = 0; i < 6; i++) {
             if (lastLandmarks) {
                 skinSamples.push(sampleSkinTone(lastLandmarks, videoElement));
-                shapeSamples.push(estimateFaceShape(lastLandmarks));
+                shapeSamples.push(estimateFaceShape(lastLandmarks, videoElement.videoWidth, videoElement.videoHeight));
             }
             await new Promise(function(r) { setTimeout(r, 120); });
         }
@@ -516,6 +521,8 @@ async function performAIAnalysis() {
         var rBase = matchedBase;
 
         var finalData = null;
+        // 'offline'：連不上後端；'error'：後端有回應但失敗（例如 Gemini 額度用完 429→502）
+        var backendState = 'offline';
         try {
             var response = await fetch(BACKEND_URL, {
                 method: 'POST',
@@ -528,7 +535,14 @@ async function performAIAnalysis() {
                     faceShape: faceShape
                 })
             });
+            backendState = 'error';
             if (response.ok) { finalData = await response.json(); }
+            // 只有真的拿到 AI 回應才扣次數；後端 502/429 或連不上時改用本地備援，
+            // 不該讓使用者為伺服器的問題付出體驗次數
+            if (finalData && finalData.advice) {
+                incrementAnalysisCount();
+                updateAnalyzeBtnRemaining();
+            }
         } catch (netErr) {
             finalData = null; // 後端未啟動或連不上，改用本地備援（排名第一名 + 預設文案）
         }
@@ -551,7 +565,9 @@ async function performAIAnalysis() {
 
         var advice = (finalData && finalData.advice)
             ? finalData.advice
-            : "已根據您的膚色與臉型比例，為您配對最接近的色號（目前為離線建議，AI 文案伺服器未連線）。";
+            : "已根據您的膚色與臉型比例，為您配對最接近的色號" + (backendState === 'error'
+                ? "（AI 服務暫時忙碌，目前為本機建議，未扣除體驗次數，請稍後再試）。"
+                : "（目前為離線建議，AI 文案伺服器未連線，未扣除體驗次數）。");
 
         aiSummaryText.innerText = "膚色：" + matchedBase.name + "（" + undertone + "調） | " + faceShape;
         aiText.innerHTML = advice + "<br><span style='color:#1a1a1a;font-weight:700'>唇：" + rLip.name + " / 眼：" + rEye.name + " / 底：" + rBase.name + "</span>";
@@ -660,6 +676,14 @@ function onResults(results) {
         // 每幀單獨偵測的關鍵點本身帶有雜訊，直接拿來畫會讓妝容跟著雜訊「浮動」。
         // 先做時間軸平滑再用來畫圖跟做膚色/臉型分析。
         lastLandmarks = smoothLandmarks(results.multiFaceLandmarks[0]);
+    } else {
+        // 臉離開畫面就清掉：否則 AI 分析會拿最後一幀的舊臉來算；
+        // 濾波器狀態也重設，臉重新出現時才不會從舊位置「滑」過去
+        lastLandmarks = null;
+        landmarkFilterX = [];
+        landmarkFilterY = [];
+    }
+    if (lastLandmarks) {
         if (showMakeup) {
             var lm = lastLandmarks;
             // 妝容跟鏡頭影像共用同一個鏡像矩陣，疊回主畫布前才切回鏡像座標系。
@@ -1203,10 +1227,19 @@ function buildSwatch(containerId, cssClass, items, clickFn) {
     });
 }
 
-compareBtn.addEventListener('mousedown',  function(){ showMakeup = false; });
-compareBtn.addEventListener('mouseup',    function(){ showMakeup = true; });
-compareBtn.addEventListener('touchstart', function(e){ e.preventDefault(); showMakeup = false; });
-compareBtn.addEventListener('touchend',   function(){ showMakeup = true; });
+// 原本只聽 mouseup/touchend：手指滑出按鈕、被系統手勢打斷（touchcancel）時
+// 收不到放開事件，showMakeup 會卡在 false、妝一直消失。改用 pointer events
+// 並 capture 住指標，不管在哪放開都會收到；任何「中斷」類事件也一律恢復
+compareBtn.addEventListener('pointerdown', function(e){
+    e.preventDefault();
+    showMakeup = false;
+    try { compareBtn.setPointerCapture(e.pointerId); } catch (err) {}
+});
+['pointerup', 'pointercancel', 'lostpointercapture'].forEach(function(type){
+    compareBtn.addEventListener(type, function(){ showMakeup = true; });
+});
+window.addEventListener('blur', function(){ showMakeup = true; });
+compareBtn.addEventListener('contextmenu', function(e){ e.preventDefault(); }); // 擋長按跳出選單
 
 saveBtn.addEventListener('click', async function(){
     var filename = 'ai-makeup-' + Date.now() + '.png';
