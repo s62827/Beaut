@@ -2,13 +2,16 @@
 <html lang="zh-TW">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>AI Beauty Try-On Plugin</title>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <!-- tailwind.css 是預先編譯好的靜態檔（取代 cdn.tailwindcss.com 的執行期編譯）。
+         新增或修改 HTML/JS 裡的 Tailwind class 後要重新產生，指令見 repo 根目錄的 tailwind.config.js -->
+    <link rel="stylesheet" href="tailwind.css">
+    <!-- MediaPipe 鎖定版本：不鎖的話 CDN 會直接給最新版，上游一改就可能壞掉。
+         script.js 的 locateFile 也要用同一個版本號 -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.4.1633559619/face_mesh.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils@0.3.1675466862/camera_utils.js" crossorigin="anonymous"></script>
     <link rel="stylesheet" href="style.css">
 </head>
 <body class="text-[#8C8B85]">
@@ -147,6 +150,13 @@
                             <div class="flex space-x-4 overflow-x-auto pb-4 no-scrollbar" id="base-selector" style="flex-wrap:nowrap; min-width:0;"></div>
                         </div>
                     </div>
+                </div>
+
+                <!-- 濃淡：只調整目前分頁（唇/眼/底）那一類，每一類各自記住自己的值 -->
+                <div id="intensity-wrap" class="flex items-center gap-3 mt-1">
+                    <label for="intensity-slider" id="intensity-label" class="text-[10px] text-[#8C8B85] whitespace-nowrap">唇妝濃淡</label>
+                    <input id="intensity-slider" type="range" min="20" max="150" step="5" value="100" class="flex-grow">
+                    <span id="intensity-value" class="text-[10px] font-medium text-[#26251F] w-9 text-right">100%</span>
                 </div>
             </div>
         </div>

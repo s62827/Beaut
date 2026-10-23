@@ -20,6 +20,7 @@ body { font-family: 'Noto Sans TC', sans-serif; touch-action: manipulation; back
 /* 次數用完或分析中時按鈕會被停用，原本外觀完全沒變，使用者以為按鈕壞了 */
 /* 對比按鈕要長按：關掉瀏覽器的觸控手勢與 iOS 長按選單，避免按住途中被打斷 */
 #compare-btn { touch-action: none; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+#intensity-slider { accent-color: #26251F; }
 #ai-analyze-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 
 /* 對焦框：四角括號線條 */

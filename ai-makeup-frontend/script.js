@@ -34,9 +34,30 @@ function expandAiDetail() {
     aiToggleChevron.style.transform = 'rotate(0deg)';
 }
 
+// ---------- 外掛設定 ----------
+// 嵌入電商網站時，可在載入 script.js 之前定義 window.AI_MAKEUP_CONFIG 帶入自家色號：
+//   window.AI_MAKEUP_CONFIG = {
+//       backendUrl: 'https://example.com/api/analyze',  // 選填
+//       lipColors:  [{ id, name, color: '#RRGGBB', subtitle }],  // 選填
+//       eyeColors:  [...],
+//       baseColors: [...]   // 底妝的 subtitle 含「控油/持妝/持久」「水潤/輕透」會決定質感
+//   };
+// 沒給或格式不對的清單會沿用下面的預設色號
+var PLUGIN_CONFIG = window.AI_MAKEUP_CONFIG || {};
+
+function catalogFrom(list, fallback) {
+    if (!Array.isArray(list) || list.length === 0) return fallback;
+    var valid = list.filter(function(c) {
+        return c && typeof c.id === 'string' && typeof c.name === 'string' &&
+               typeof c.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(c.color);
+    });
+    if (valid.length !== list.length) console.warn('AI_MAKEUP_CONFIG 有色號格式不正確（需要 id、name、#RRGGBB color），已略過');
+    return valid.length > 0 ? valid : fallback;
+}
+
 // 後端代理位址：預設打「目前這個網頁的來源」+ /api/analyze（同源部署時就不用改）
-// 如果前後端不同網域，可在頁面載入前設定 window.AI_BACKEND_URL 覆蓋
-var BACKEND_URL = window.AI_BACKEND_URL || (window.location.origin + "/api/analyze");
+// 如果前後端不同網域，可用 AI_MAKEUP_CONFIG.backendUrl 或舊的 window.AI_BACKEND_URL 覆蓋
+var BACKEND_URL = PLUGIN_CONFIG.backendUrl || window.AI_BACKEND_URL || (window.location.origin + "/api/analyze");
 var showMakeup = true;
 var lastLandmarks = null;
 // 渲染解析度。原本想比照鏡頭原生解析度做自動升降級（640/800/960），但那需要
@@ -64,28 +85,53 @@ function noteCompositeCost(ms) {
     }
 }
 
-var lipColors = [
+var lipColors = catalogFrom(PLUGIN_CONFIG.lipColors, [
     { id: 'l1', name: '經典正紅',   color: '#9F1C24', price: 1200, subtitle: '絲絨唇膏' },
     { id: 'l2', name: '橘調正紅',   color: '#D2401F', price: 1150, subtitle: '緞光唇膏' },
     { id: 'l3', name: '奶茶裸粉',   color: '#AD7A6C', price: 780,  subtitle: '霧面唇膏' },
     { id: 'l4', name: '玫瑰豆沙',   color: '#B66862', price: 1250, subtitle: '潤澤唇膏' },
-    { id: 'l5', name: '亮橘紅',     color: '#E2432B', price: 980,  subtitle: '持久霧唇膏' }
-];
+    { id: 'l5', name: '亮橘紅',     color: '#E2432B', price: 980,  subtitle: '持久霧唇膏' },
+    // 唇色走 'color' 混合（保留唇部原本明暗、只換色相彩度），只差深淺的色號
+    // 套上去會幾乎一樣，所以新增的色號刻意挑色相跟既有色號拉開的粉/紫/棕系
+    { id: 'l6',  name: '櫻花冷粉',  color: '#D9728A', subtitle: '水潤唇釉' },
+    { id: 'l7',  name: '珊瑚蜜桃',  color: '#EC7A5C', subtitle: '緞光唇膏' },
+    { id: 'l8',  name: '莓果紫紅',  color: '#8C2F5C', subtitle: '絲絨唇膏' },
+    { id: 'l9',  name: '磚紅焦糖',  color: '#9C4A35', subtitle: '霧面唇膏' },
+    { id: 'l10', name: '玫瑰紫藕',  color: '#9E5A78', subtitle: '潤澤唇膏' }
+]);
 
-var eyeColors = [
+var eyeColors = catalogFrom(PLUGIN_CONFIG.eyeColors, [
     { id: 'e1', name: '大地棕',     color: '#8B6552', price: 680,  subtitle: '霧面眼影' },
     { id: 'e2', name: '裸粉玫瑰',   color: '#C99385', price: 2200, subtitle: '四色眼影盤' },
     { id: 'e3', name: '玫瑰裸色',   color: '#BE9284', price: 2100, subtitle: '大地系眼影盤' },
-    { id: 'e4', name: '香檳金',     color: '#CBA876', price: 1450, subtitle: '雙色珠光眼影' }
-];
+    { id: 'e4', name: '香檳金',     color: '#CBA876', price: 1450, subtitle: '雙色珠光眼影' },
+    // 同唇色，眼影也是 'color' 混合，新增色號補上原本缺的冷色與亮色系
+    { id: 'e5', name: '暖橘焦糖',   color: '#B5683C', subtitle: '霧面眼影' },
+    { id: 'e6', name: '煙燻紫芋',   color: '#8A6A8E', subtitle: '珠光眼影' },
+    { id: 'e7', name: '酒紅莓果',   color: '#7E3A44', subtitle: '四色眼影盤' },
+    { id: 'e8', name: '霧藍灰',     color: '#6F7D8C', subtitle: '單色眼影' }
+]);
 
-var baseColors = [
+var baseColors = catalogFrom(PLUGIN_CONFIG.baseColors, [
     { id: 'b0', name: '白皙淨透',   color: '#F3DCC0', price: 1690, subtitle: '輕透粉底液' },
     { id: 'b1', name: '中性偏黃',   color: '#E6C6A2', price: 1750, subtitle: '持久粉底液' },
     { id: 'b2', name: '沙色自然',   color: '#D9AC82', price: 1650, subtitle: '持妝粉底液' },
     { id: 'b3', name: '自然透亮',   color: '#E0BC90', price: 1780, subtitle: '水潤粉底液' },
-    { id: 'b4', name: '蜜糖膚色',   color: '#C8935F', price: 1180, subtitle: '控油粉底液' }
-];
+    { id: 'b4', name: '蜜糖膚色',   color: '#C8935F', price: 1180, subtitle: '控油粉底液' },
+    // 原本 5 色都是淺到中等、偏黃調：AI 分析用 Lab 距離挑最接近的色號，
+    // 深膚色只能被硬配到蜜糖膚色，冷調膚色也沒得選，這裡補上冷調與深膚色
+    // （subtitle 的關鍵字決定質感，見 baseFinishOf）
+    { id: 'b5', name: '粉白冷調',   color: '#F1D5CA', subtitle: '輕透粉底液' },
+    { id: 'b6', name: '自然冷調',   color: '#DCB3A0', subtitle: '持妝粉底液' },
+    { id: 'b7', name: '小麥健康',   color: '#B57E56', subtitle: '自然粉底液' },
+    { id: 'b8', name: '深邃可可',   color: '#875838', subtitle: '控油粉底液' }
+]);
+
+// ---------- 濃淡 ----------
+// 每一類各自一個倍率（1 = 原本的預設濃度），由色卡下方的滑桿調整，只作用在目前分頁那一類
+var intensity = { lip: 1, eye: 1, base: 1 };
+var currentMode = 'lip';
+var MODE_LABELS = { lip: '唇妝', eye: '眼妝', base: '底妝' };
 
 // ---------- 質感（finish）參數表 ----------
 //
@@ -355,8 +401,9 @@ function labDistance(a, b) { return Math.hypot(a.l - b.l, a.a - b.a, a.b - b.b);
 // 在額頭與左右臉頰各取一小塊像素平均，避開眼睛/嘴唇/髮際
 function sampleSkinTone(lm, video) {
     var w = video.videoWidth, h = video.videoHeight;
-    var off = document.createElement('canvas');
-    off.width = w; off.height = h;
+    // 一次分析會連續取樣 6 幀，重複用同一張標了 willReadFrequently 的畫布，
+    // 不要每次都新建一張全畫面 canvas
+    var off = getReadbackCanvas('skin-sample', w, h);
     var ctx = off.getContext('2d');
     ctx.drawImage(video, 0, 0, w, h);
     var points = [151, 50, 280]; // 眉心上方、左臉頰、右臉頰
@@ -411,7 +458,8 @@ function estimateUndertone(rgb) {
 // 分數 = Lab 色差（基礎） + undertone 方向懲罰項（候選色的 a*/b* 比值，
 // 算法跟 estimateUndertone 一致，跟膚色的冷暖方向差越多分數越差）
 var UNDERTONE_WEIGHT = 30;
-var SHORTLIST_SIZE = 2;
+// 留 3 名給 AI 挑：只留 2 名時 AI 幾乎沒有選擇空間。色號少於 3 個時 slice 自然只取到全部
+var SHORTLIST_SIZE = 3;
 function rankColorsByUndertone(rgb, undertone, candidates) {
     var targetLab = rgbToLab(rgb.r, rgb.g, rgb.b);
     var targetRatio = targetLab.b !== 0 ? targetLab.a / targetLab.b : 0;
@@ -596,6 +644,14 @@ function refreshAllSwatches() {
     document.querySelectorAll('.lip-swatch').forEach(function(el){  el.classList.toggle('active', el.dataset.id === activeLipId);  });
     document.querySelectorAll('.eye-swatch').forEach(function(el){  el.classList.toggle('active', el.dataset.id === activeEyeId);  });
     document.querySelectorAll('.base-swatch').forEach(function(el){ el.classList.toggle('active', el.dataset.id === activeBaseId); });
+}
+
+// 色號資料可能來自外部設定（AI_MAKEUP_CONFIG），一律用 textContent 放文字、不拼 innerHTML
+function el(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text) node.textContent = text;
+    return node;
 }
 
 // ---------- 關鍵點時間軸平滑（One Euro Filter） ----------
@@ -1063,9 +1119,17 @@ function compositeMakeup(lm, W, H, baseItem) {
     if (!skinRef) return;
 
     var exposure = exposureFrom(skinRef.y);
+    // 濃淡倍率同時放大覆蓋率跟顯色度，夾在 1 以內（超過 1 公式會過衝）
+    var finish = baseFinishOf(baseItem.subtitle);
+    var k = intensity.base;
+    var scaledFinish = {
+        coverage: Math.min(1, finish.coverage * k),
+        luma: Math.min(1, finish.luma * k),
+        glow: finish.glow
+    };
     compositePixels(
         srcData.data, wData.data, b.w * b.h, skinRef,
-        makeupParamsOf(baseItem, baseFinishOf(baseItem.subtitle), exposure)
+        makeupParamsOf(baseItem, scaledFinish, exposure)
     );
 
     // 合成結果貼回主畫布。putImageData 不吃 transform，所以先放進離屏畫布，
@@ -1150,10 +1214,10 @@ function drawEye(lm, W, H, item) {
         // （用 overlay 而不是 color-burn，是因為 color-burn 疊加彩色底之後很容易死黑糊成一團）
         canvasCtx.save();
         canvasCtx.globalCompositeOperation = 'color';
-        canvasCtx.globalAlpha = 0.45;
+        canvasCtx.globalAlpha = Math.min(1, 0.45 * intensity.eye);
         canvasCtx.drawImage(layer, 0, 0);
         canvasCtx.globalCompositeOperation = 'overlay';
-        canvasCtx.globalAlpha = 0.15;
+        canvasCtx.globalAlpha = Math.min(1, 0.15 * intensity.eye);
         canvasCtx.drawImage(layer, 0, 0);
         canvasCtx.restore();
     });
@@ -1175,10 +1239,10 @@ function drawLips(lm, W, H, item) {
         // 比原本 80% 略降一點搭配更寬的羽化），'multiply' 疊一點點加深唇縫/唇珠陰影，強化立體感
         canvasCtx.save();
         canvasCtx.globalCompositeOperation = 'color';
-        canvasCtx.globalAlpha = 0.72;
+        canvasCtx.globalAlpha = Math.min(1, 0.72 * intensity.lip);
         canvasCtx.drawImage(layer, 0, 0);
         canvasCtx.globalCompositeOperation = 'multiply';
-        canvasCtx.globalAlpha = 0.15;
+        canvasCtx.globalAlpha = Math.min(1, 0.15 * intensity.lip);
         canvasCtx.drawImage(layer, 0, 0);
         canvasCtx.restore();
     });
@@ -1193,7 +1257,7 @@ initBtn.addEventListener('click', async function() {
 });
 
 function startCamera() {
-    var faceMesh = new FaceMesh({ locateFile: function(file){ return "https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/" + file; } });
+    var faceMesh = new FaceMesh({ locateFile: function(file){ return "https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.4.1633559619/" + file; } });
     faceMesh.setOptions({ refineLandmarks: true, minDetectionConfidence: 0.6, minTrackingConfidence: 0.6 });
     faceMesh.onResults(onResults);
     var camera = new Camera(videoElement, {
@@ -1203,27 +1267,45 @@ function startCamera() {
     camera.start();
 }
 
+var intensitySlider = document.getElementById('intensity-slider');
+var intensityValue  = document.getElementById('intensity-value');
+var intensityLabel  = document.getElementById('intensity-label');
+
+function syncIntensityUI() {
+    var pct = Math.round(intensity[currentMode] * 100);
+    intensitySlider.value = pct;
+    intensityValue.textContent = pct + '%';
+    intensityLabel.textContent = MODE_LABELS[currentMode] + '濃淡';
+}
+
+intensitySlider.addEventListener('input', function() {
+    intensity[currentMode] = parseInt(intensitySlider.value, 10) / 100;
+    intensityValue.textContent = intensitySlider.value + '%';
+});
+
 function changeUIMode(mode) {
+    currentMode = mode;
     ['lip','eye','base'].forEach(function(m){
-        var el  = document.getElementById(m + '-panel');
-        var tab = document.getElementById('tab-' + m);
-        if (el)  el.style.display = (m === mode) ? 'block' : 'none';
-        if (tab) tab.classList.toggle('active-tab', m === mode);
+        var panel = document.getElementById(m + '-panel');
+        var tab   = document.getElementById('tab-' + m);
+        if (panel) panel.style.display = (m === mode) ? 'block' : 'none';
+        if (tab)   tab.classList.toggle('active-tab', m === mode);
     });
+    syncIntensityUI();
 }
 
 function buildSwatch(containerId, cssClass, items, clickFn) {
     var container = document.getElementById(containerId);
     items.forEach(function(item){
-        var el = document.createElement('div');
-        el.className  = 'flex-shrink-0 w-20 cursor-pointer text-center swatch-item ' + cssClass;
-        el.dataset.id = item.id;
-        el.onclick    = function(){ clickFn(item); };
-        el.innerHTML  =
-            '<div class="w-14 h-14 rounded-full border border-[#E7E5DE] mb-2 swatch-circle mx-auto" style="background:' + item.color + '"></div>' +
-            '<p class="text-[9px] font-medium text-[#26251F] leading-tight line-clamp-2">' + item.name + '</p>' +
-            '<p class="text-[8px] text-[#8C8B85] leading-tight line-clamp-1">' + item.subtitle + '</p>';
-        container.appendChild(el);
+        var card = el('div', 'flex-shrink-0 w-20 cursor-pointer text-center swatch-item ' + cssClass);
+        card.dataset.id = item.id;
+        card.onclick    = function(){ clickFn(item); };
+        var circle = el('div', 'w-14 h-14 rounded-full border border-[#E7E5DE] mb-2 swatch-circle mx-auto');
+        circle.style.background = item.color;
+        card.appendChild(circle);
+        card.appendChild(el('p', 'text-[9px] font-medium text-[#26251F] leading-tight line-clamp-2', item.name));
+        if (item.subtitle) card.appendChild(el('p', 'text-[8px] text-[#8C8B85] leading-tight line-clamp-1', item.subtitle));
+        container.appendChild(card);
     });
 }
 
